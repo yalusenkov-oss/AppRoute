@@ -145,8 +145,15 @@ struct HomePage: View {
                 Text("VPN").fontWeight(.medium)
                 Text(model.activeVPN == nil ? "Не подключён" : "Подключён").font(.caption).foregroundStyle(Color.ink.opacity(0.75))
                 if model.activeVPN != nil {
-                    Text(model.location.isEmpty ? "Определяю страну и IP…" : model.location)
-                        .font(.caption).foregroundStyle(Color.ink.opacity(0.75)).textSelection(.enabled)
+                    if model.location.isEmpty {
+                        Text("Определяю страну и IP…").font(.caption).foregroundStyle(Color.ink.opacity(0.75))
+                    } else {
+                        Button(action: model.toggleIP) {
+                            Text(model.shownLocation).font(.caption).foregroundStyle(Color.ink.opacity(0.75)).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).help(model.ipShown ? "Скрыть IP" : "Показать IP полностью")
+                        .accessibilityHint(model.ipShown ? "Скрыть IP" : "Показать IP полностью")
+                    }
                 }
             }
             Spacer()

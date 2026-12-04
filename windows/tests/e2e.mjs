@@ -93,7 +93,11 @@ await step("without VPN the listed program has no network, others do", async () 
   await sleep(12000); assert(await state("working"), "self-test says the firewall does not block"); await shot("3-blocked");
 });
 await step("with VPN it is online", async () => { vpnOn(); await title("Защита включена"); await until("online", () => online(PROBE));
-  await until("country and IP", async () => /^\d+\.\d+\.\d+\.\d+$/.test(await state("ip")) && (await js("document.querySelector('.place').textContent")).includes(", ")); await shot("4-vpn"); });
+  await until("country and IP", async () => /^\d+\.\d+\.\d+\.\d+$/.test(await state("ip")) && (await js("document.querySelector('.place').textContent")).includes(", "));
+  const shown = () => js("document.querySelector('.ip').textContent"), ip = await state("ip");
+  assert((await shown()).endsWith(".•••.•••"), "IP is not hidden: " + await shown()); await shot("4-vpn");
+  await js("document.querySelector('.ip').click()"); assert(await shown() === ip, "click does not show the IP");
+  await until("IP hides again", async () => (await shown()).endsWith("•"), 20); });
 await step("VPN drops: no network at once", async () => {
   await vpnOff();
   for (let i = 0; i < 8; i++) assert(!online(PROBE, 2), "LEAK after the VPN dropped");

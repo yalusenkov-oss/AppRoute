@@ -15,6 +15,7 @@ final class Model: ObservableObject {
     @Published var showSettings = false  // view state: @State needs full Xcode with this SDK
 
     @Published var location = ""  // country and IP that websites see through the VPN
+    @Published private(set) var ipShown = false
     @Published var update: Update?
     @Published var updateText = "Обновления проверяются раз в день."
     @Published var updating = false
@@ -171,6 +172,22 @@ final class Model: ObservableObject {
               NSWorkspace.shared.runningApplications.contains(where: isListed) else { return }
         lastConnect = Date()
         Task.detached { _ = Self.run("/usr/sbin/scutil", ["--nc", "start", vpn.name]) }
+    }
+
+    /// The last two numbers of the IP point at the exact server, so they stay hidden until clicked.
+    var shownLocation: String {
+        ipShown ? location : location.replacingOccurrences(of: #"\.\d+\.\d+$"#, with: ".•••.•••", options: .regularExpression)
+    }
+
+    private var hideIP: Task<Void, Never>?
+    func toggleIP() {
+        hideIP?.cancel()
+        ipShown.toggle()
+        guard ipShown else { return }
+        hideIP = Task {
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            if !Task.isCancelled { ipShown = false }
+        }
     }
 
     private var locationVPN = ""
