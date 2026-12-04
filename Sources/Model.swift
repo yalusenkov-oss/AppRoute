@@ -1,0 +1,332 @@
+import AppKit
+import ServiceManagement
+
+struct VPN: Equatable { let name: String, bundleID: String, connected: Bool, busy: Bool }
+
+@MainActor
+final class Model: ObservableObject {
+    @Published var settings = Settings()
+    @Published var enabled = FileManager.default.fileExists(atPath: Core.flag.path)
+    @Published var installed = Core.installed
+    @Published var status = Core.status
+    @Published var message = ""
+    @Published var vpns: [VPN] = []
+    @Published var busy = false
+    @Published var showSettings = false  // view state: @State needs full Xcode with this SDK
+
+    @Published var update: Update?
+    @Published var updateText = "Обновления проверяются раз в день."
+    @Published var updating = false
+
+    private let file = Core.dataDir.appendingPathComponent("settings.json")
+
+    init() {
+        if let d = try? Data(contentsOf: file), let s = try? JSONDecoder().decode(Settings.self, from: d) { settings = s }
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] n in
+            let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated { self?.launched(app) }
+        }
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        vpns = Self.listVPNs()
+        save()
+        Task {   // once a day, or every 10 minutes until the check works
+            while releases != nil { await checkRevoked(); try? await Task.sleep(nanoseconds: await checkUpdate() ? 86_400_000_000_000 : 600_000_000_000) }
+        }
+    }
+
+    private func attempt(_ work: () throws -> Void) {
+        do { try work() } catch { message = error.localizedDescription }
+    }
+
+    private func save() {
+        attempt {
+            try Core.write(String(decoding: JSONEncoder().encode(settings), as: UTF8.self), to: file)
+            try writeRules()
+        }
+    }
+
+    // MARK: VPN on/off
+
+    var vpnMissing: Bool { status == .on && !settings.apps.isEmpty && activeVPN == nil }
+
+    var statusText: String {
+        switch status {
+        case .on: return vpnMissing ? "VPN отключён" : "Защита включена"
+        case .off: return enabled ? "Включается…" : "Защита выключена"
+        case .locked: return "Сеть закрыта"
+        case .nofirewall: return "Блокировка не работает"
+        }
+    }
+
+    var statusDetail: String {
+        switch status {
+        case .on:
+            if vpnMissing { return "Приложения из списка\nостались без сети" }
+            return "Без VPN приложения из списка\nостаются без сети"
+        case .off:
+            if !installed { return "Приложения из списка\nпока не защищены" }
+            return enabled ? "Подожди пару секунд" : "Приложения из списка\nбез защиты не откроются"
+        case .locked: return "Туннель запускается.\nПока без интернета весь мак."
+        case .nofirewall: return "Файрвол macOS изменён другой программой. Выключи защиту."
+        }
+    }
+
+    /// A listed app never runs unprotected: close it, bring the protection up, open it again.
+    private func launched(_ app: NSRunningApplication?) {
+        guard installed, Core.status == .off, let app, let url = app.bundleURL, isListed(app) else { return }
+        app.forceTerminate()
+        let name = app.localizedName ?? url.lastPathComponent
+        Task {
+            if !enabled { raiseFlag() }   // works without a key too: a listed app never runs unprotected
+            if enabled { for _ in 0..<40 where Core.status != .on { try? await Task.sleep(nanoseconds: 500_000_000) } }
+            if Core.status == .on {
+                _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: .init())
+            } else {
+                _ = ask("\(name) закрыт: защита не включилась", message.isEmpty ? "Открой AppRoute и проверь настройки." : message, nil)
+            }
+        }
+    }
+
+    private func isListed(_ app: NSRunningApplication) -> Bool {
+        guard let path = app.bundleURL?.resolvingSymlinksInPath().path else { return false }
+        return settings.apps.contains { $0.path == path }
+    }
+
+    /// With `action` nil this is a plain notice.
+    private func ask(_ title: String, _ text: String, _ action: String?) -> Bool {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = title; alert.informativeText = text
+        alert.addButton(withTitle: action ?? "Понятно")
+        if action != nil { alert.addButton(withTitle: "Отмена") }
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    func setEnabled(_ on: Bool) {
+        guard on else { disable(); return }
+        if let problem = accessProblem { message = problem; return }
+        raiseFlag()
+    }
+
+    /// Writing the flag again also makes the service drop every open connection.
+    private func raiseFlag() {
+        attempt { try Core.write(settings.restDirect == true ? "direct" : "", to: Core.flag); enabled = true; message = "" }
+    }
+
+    /// Without protection the listed apps would use the normal IP, so they are closed first.
+    private func disable() {
+        let running = NSWorkspace.shared.runningApplications.filter(isListed)
+        if !running.isEmpty {
+            let names = running.compactMap(\.localizedName).joined(separator: ", ")
+            guard ask("Выключить защиту?", "Без неё приложения вышли бы с обычным IP, поэтому они закроются: \(names).", "Закрыть и выключить")
+            else { return }
+            running.forEach { $0.terminate() }
+        }
+        busy = true
+        Task {
+            for _ in 0..<20 where running.contains(where: { !$0.isTerminated }) { try? await Task.sleep(nanoseconds: 500_000_000) }
+            busy = false
+            if let stuck = running.first(where: { !$0.isTerminated }) {
+                message = "\(stuck.localizedName ?? "Приложение") не закрылось. Защита остаётся включённой."; return
+            }
+            try? FileManager.default.removeItem(at: Core.flag)
+            enabled = false
+        }
+    }
+
+    // MARK: VPNs on this Mac
+
+    private var ticks = 0
+    private var lastConnect = Date.distantPast
+
+    private func tick() {
+        if status != Core.status { status = Core.status }
+        ticks += 1
+        guard ticks % 3 == 0 else { return }
+        Task {
+            let list = await Task.detached { Self.listVPNs() }.value
+            if list != vpns {
+                let changed = Set(list.map(\.bundleID)) != Set(vpns.map(\.bundleID))
+                vpns = list
+                if changed { attempt { try writeRules() } }
+            }
+            // Remember the VPN in use, so that the same one is reconnected. Right after a switch the old one may still show.
+            if let active = activeVPN, active.name != settings.vpn, Date().timeIntervalSince(lastConnect) > 15 {
+                settings.vpn = active.name
+                save()
+            }
+            keepConnected()
+        }
+    }
+
+    /// Connects the chosen VPN while an app that depends on it is running.
+    private func keepConnected() {
+        guard enabled, status == .on, !vpns.contains(where: { $0.connected || $0.busy }), let vpn = chosenVPN,
+              Date().timeIntervalSince(lastConnect) > 15,
+              NSWorkspace.shared.runningApplications.contains(where: isListed) else { return }
+        lastConnect = Date()
+        Task.detached { _ = Self.run("/usr/sbin/scutil", ["--nc", "start", vpn.name]) }
+    }
+
+    var activeVPN: VPN? { vpns.first(where: \.connected) }
+    var chosenVPN: VPN? { vpns.first { $0.name == settings.vpn } ?? activeVPN ?? vpns.first }
+
+    /// Only one such VPN can be connected at a time, so choosing one while another is up switches over.
+    func chooseVPN(_ name: String) {
+        settings.vpn = name
+        save()
+        lastConnect = Date()
+        Task.detached { _ = Self.run("/usr/sbin/scutil", ["--nc", "start", name]) }
+    }
+
+    /// Lines look like: * (Connected)  <id> VPN (fi.catconnect.sota) "Sota Connect"  [VPN:fi.catconnect.sota]
+    nonisolated static func listVPNs() -> [VPN] {
+        run("/usr/sbin/scutil", ["--nc", "list"]).split(separator: "\n").compactMap { line in
+            let quoted = line.split(separator: "\"")
+            guard quoted.count >= 2, let tag = line.range(of: "[VPN:") else { return nil }
+            return VPN(name: String(quoted[1]), bundleID: String(line[tag.upperBound...].prefix { $0 != "]" }),
+                       connected: line.contains("(Connected)"), busy: line.contains("(Connecting)"))
+        }
+    }
+
+    private func writeRules() throws {
+        let bundles = vpns.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.bundleID)?.path }
+        try Core.writeRules(settings, vpnBundles: bundles)
+    }
+
+    nonisolated static func run(_ tool: String, _ args: [String]) -> String {
+        let p = Process(), pipe = Pipe()
+        p.executableURL = URL(fileURLWithPath: tool); p.arguments = args
+        p.standardOutput = pipe; p.standardError = pipe
+        guard (try? p.run()) != nil else { return "" }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    // MARK: Access key
+
+    /// Without a key nothing new can be protected, but existing protection never switches off by itself.
+    var accessProblem: String? { Access.problem(settings.key, revoked: settings.revoked ?? [], publicKey: updateKey) }
+
+    func pasteKey() {
+        let key = (NSPasteboard.general.string(forType: .string) ?? "").filter { !$0.isWhitespace }
+        if key.isEmpty { message = "Сначала скопируй ключ."; return }
+        message = Access.problem(key, revoked: settings.revoked ?? [], publicKey: updateKey) ?? ""
+        if message.isEmpty { settings.key = key; save(); Task { await checkRevoked() } }
+    }
+
+    private func checkRevoked() async {
+        guard let releases else { return }
+        let list = await Access.revoked(releases: releases, publicKey: updateKey)
+        if !list.isEmpty, list != settings.revoked { settings.revoked = list; save() }
+    }
+
+    // MARK: Updates
+
+    /// Both come from build.sh. Without an address the app never looks for updates.
+    private var releases: URL? { (Bundle.main.infoDictionary?["AppRouteReleases"] as? String).flatMap(URL.init(string:)) }
+    private var updateKey: String { Bundle.main.infoDictionary?["AppRouteKey"] as? String ?? "" }
+    var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0" }
+    var canUpdate: Bool { releases != nil }
+
+    @discardableResult func checkUpdate() async -> Bool {
+        guard let releases else { return false }
+        do {
+            update = try await Update.find(base: releases, key: updateKey, current: version)
+            updateText = update.map { "Вышла версия \($0.version)." } ?? "Установлена последняя версия."
+            return true
+        } catch {
+            updateText = "Не получилось проверить обновления. Попробуй позже."
+            return false
+        }
+    }
+
+    /// The protection keeps working during the restart: it is a separate service.
+    func installUpdate() {
+        guard let update, !updating else { return }
+        updating = true
+        Task {
+            do {
+                let app = Bundle.main.bundleURL
+                try await update.install(over: app)
+                let restart = Process()
+                restart.executableURL = URL(fileURLWithPath: "/bin/sh")
+                restart.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; open \"$2\"", "sh", "\(getpid())", app.path]
+                try restart.run()
+                NSApp.terminate(nil)
+            } catch {
+                message = "Обновление не установилось: \(error.localizedDescription)"
+            }
+            updating = false
+        }
+    }
+
+    // MARK: Service
+
+    func install() {
+        let source = ["/opt/homebrew/opt/mihomo/bin/mihomo", "/usr/local/opt/mihomo/bin/mihomo"]
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
+        guard let source, let script = Bundle.main.path(forResource: "install", ofType: "sh") else {
+            message = "Не найден mihomo. Установи: brew install mihomo"; return
+        }
+        busy = true
+        let lines = ["on run argv",
+                     "do shell script \"/bin/bash \" & quoted form of item 1 of argv & \" \" & quoted form of item 2 of argv & \" \" & quoted form of item 3 of argv with administrator privileges",
+                     "end run"]
+        let args = lines.flatMap { ["-e", $0] } + [script, source, Core.dataDir.path]
+        Task {
+            let out = await Task.detached { Self.run("/usr/bin/osascript", args) }.value
+            busy = false
+            installed = Core.installed
+            message = installed ? "" : out
+        }
+    }
+
+    // MARK: Apps
+
+    func add(_ url: URL) {
+        if let problem = accessProblem { message = problem; return }
+        let path = url.resolvingSymlinksInPath().path
+        guard !settings.apps.contains(where: { $0.path == path }) else { return }
+        let name = url.deletingPathExtension().lastPathComponent
+        settings.apps.append(AppRule(name: name, path: path))
+        save()
+        if enabled { raiseFlag() }   // its open connections are still direct
+    }
+
+    func remove(_ app: AppRule) {
+        settings.apps.removeAll { $0 == app }
+        save()
+    }
+
+    func pickFile() {
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        if panel.runModal() == .OK { panel.urls.forEach(add) }
+    }
+
+    func setWebViews(_ on: Bool) {
+        settings.webViews = on
+        save()
+        if enabled { raiseFlag() }
+    }
+
+    func setRestDirect(_ on: Bool) {
+        settings.restDirect = on
+        save()
+        if enabled { raiseFlag() }
+    }
+
+    var loginItem: Bool { SMAppService.mainApp.status == .enabled }
+    func setLoginItem(_ on: Bool) {
+        attempt { on ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister() }
+        objectWillChange.send()
+    }
+}

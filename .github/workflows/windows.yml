@@ -1,0 +1,49 @@
+name: windows
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: windows/go.mod
+          cache-dependency-path: windows/go.sum
+      - run: cd windows && go vet . && go test .
+      - name: Build two versions with a key made only for this test
+        run: |
+          cd windows
+          K=$(go run ./tools/release key /c/t/key)
+          mkdir -p /c/t/site/latest/download /c/t/site/download/v1.1 /c/probe
+          for v in 1.0 1.1; do
+            go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=$v -X main.updates=http://127.0.0.1:8099 -X main.updateKey=$K" -o /c/t/AppRoute-$v.exe .
+          done
+          cp /c/t/AppRoute-1.1.exe /c/t/site/download/v1.1/AppRoute.exe
+          echo none > /c/t/mac.zip
+          go run ./tools/release sign /c/t/key 1.1 "Проверка" /c/t/site/download/v1.1/AppRoute.exe /c/t/mac.zip > /c/t/site/latest/download/update.json
+          go run ./tools/release issue /c/t/key 0 | cut -d' ' -f2 > /c/t/access
+          cp /c/Windows/System32/curl.exe /c/probe/probe.exe
+      - name: Get a tunnel that stands in for the VPN
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd /c/t
+          gh release download --repo MetaCubeX/mihomo --pattern 'mihomo-windows-amd64-compatible-v*.zip' --output vpn.zip
+          7z x vpn.zip -ovpn > /dev/null && mv vpn/*.exe vpn/tunnel.exe
+          printf 'mode: rule\nipv6: false\ntun: {enable: true, stack: gvisor, device: TestVPN, auto-route: true, auto-detect-interface: true}\nrules: ["MATCH,DIRECT"]\n' > vpn/config.yaml
+      - name: Firewall on
+        shell: pwsh
+        run: Set-NetFirewallProfile -All -Enabled True
+      - name: Install, protect, update and uninstall for real
+        run: node windows/tests/e2e.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens
+          path: C:\t\shots

@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>AppRoute</title>
+<style>
+  :root { --ink: #263347; --soft: #46536a; --haze: #3f6390; --alarm: #a82c22; color-scheme: light; }
+  * { box-sizing: border-box; }
+  html { background: transparent; overflow-x: hidden; scrollbar-width: none; }
+  html.solid { background: #dfe9f4; }
+  body { margin: 0; width: 340px; padding: 16px; color: var(--ink); font: 14px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    background: linear-gradient(rgba(255,255,255,.78), rgba(255,255,255,.62)); user-select: none; cursor: default; }
+  main { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  svg.ghost { width: 104px; height: 104px; overflow: visible; filter: drop-shadow(0 6px 9px rgba(92,128,173,.45)); }
+  .asleep svg.ghost { opacity: .62; }
+  h1 { margin: 0; font-size: 20px; font-weight: 600; text-align: center; }
+  .scared h1, .error { color: var(--alarm); }
+  p { margin: 0; color: var(--soft); text-align: center; text-wrap: balance; }
+  button { font: inherit; color: inherit; border: 0; background: none; padding: 5px 6px; border-radius: 8px; }
+  button:hover { background: rgba(255,255,255,.7); }
+  button:focus-visible { outline: 2px solid var(--haze); outline-offset: 1px; }
+  button:disabled { opacity: .5; }
+  .cloud { background: rgba(255,255,255,.95); border-radius: 99px; padding: 9px 22px; font-weight: 600; box-shadow: 0 2px 8px rgba(92,128,173,.35); }
+  .cloud:hover { background: #fff; }
+  .link { color: var(--haze); }
+  .card { width: 100%; padding: 12px; border-radius: 14px; background: rgba(255,255,255,.55); border: 1px solid rgba(255,255,255,.9); display: flex; flex-direction: column; gap: 8px; }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .row img, .letter { width: 26px; height: 26px; flex: none; }
+  .letter { border-radius: 7px; background: #fff; display: grid; place-items: center; font-weight: 600; }
+  small { display: block; color: var(--soft); font-size: 12.5px; }
+  b { font-weight: 600; }
+  .list { max-height: 300px; overflow-y: auto; gap: 2px; }
+  .notes { white-space: pre-line; overflow-wrap: anywhere; max-height: 110px; overflow-y: auto; }
+  .help { max-height: 400px; gap: 12px; }
+  .list button { text-align: left; }
+  footer { width: 100%; display: flex; justify-content: space-between; color: var(--soft); }
+  input[type=text] { width: 100%; font: inherit; color: inherit; padding: 9px 12px; border-radius: 10px; border: 1px solid #7389a6; background: #fff; }
+  hr { width: 100%; border: 0; border-top: 1px solid rgba(63,99,144,.22); margin: 2px 0; }
+  .top { align-items: flex-start; }
+  input[type=checkbox] { appearance: none; flex: none; width: 38px; height: 21px; margin: 2px 0 0; border-radius: 99px; background: #8793a5; position: relative; transition: background .15s; }
+  input[type=checkbox]::after { content: ""; position: absolute; width: 15px; height: 15px; left: 3px; top: 3px; border-radius: 50%; background: #fff; transition: left .15s; }
+  input[type=checkbox]:checked { background: var(--haze); }
+  input[type=checkbox]:checked::after { left: 20px; }
+  input:focus-visible { outline: 2px solid var(--haze); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+<main id="app"></main>
+<script>
+// The same ghost as Sources/Ghost.swift on a 100×100 grid.
+const hem = Array.from({length: 91}, (_, i) => `L${(10 + 82 * i / 90).toFixed(1)} ${(88 - 6 * Math.cos(6 * Math.PI * i / 90)).toFixed(1)}`).join("");
+const faces = {
+  awake: '<ellipse cx="40" cy="50.5" rx="4" ry="6.5"/><ellipse cx="60" cy="50.5" rx="4" ry="6.5"/>',
+  asleep: '<path d="M34 50q6 8 12 0M54 50q6 8 12 0" fill="none" stroke="#263347" stroke-width="3.6" stroke-linecap="round"/>',
+  scared: '<ellipse cx="40" cy="48" rx="6" ry="7"/><ellipse cx="60" cy="48" rx="6" ry="7"/><ellipse cx="50" cy="67.5" rx="4.5" ry="5.5"/>',
+};
+const ghost = mood => `<svg class="ghost" viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="5" x2="0" y2="94"><stop stop-color="#fff"/><stop offset="1" stop-color="#deebf7"/></linearGradient></defs>
+<g fill="url(#g)"><path d="M17 42C17 65 12.5 70.5 10 82${hem}C89 70.5 83 65 83 42Z"/><circle cx="47" cy="25" r="20"/><circle cx="29" cy="38" r="15"/><circle cx="68" cy="35" r="16"/></g><g fill="#263347">${faces[mood]}</g></svg>`;
+
+let state = {apps: [], running: [], loading: true}, view = "home";
+const send = (cmd, arg = "") => window.chrome?.webview?.postMessage(JSON.stringify({cmd, arg: String(arg)}));
+
+// Program names come from the system, so they are always inserted as text.
+function el(tag, props = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k in e ? e[k] = v : e.setAttribute(k, v);
+  e.append(...children.filter(c => c != null && c !== false));
+  return e;
+}
+const button = (text, onclick, cls = "", more = {}) => el("button", {textContent: text, onclick, className: cls, ...more});
+const go = v => { view = v; if (v === "apps" || v === "vpns") send("refresh"); render(); };
+const icon = a => a.icon ? el("img", {src: "data:image/png;base64," + a.icon, alt: ""}) : el("span", {className: "letter", ariaHidden: "true"}, a.name.slice(0, 1).toUpperCase());
+
+function ghostNode(mood) { const t = el("template"); t.innerHTML = ghost(mood); return t.content; }
+
+function status() {
+  if (state.loading) return ["asleep", "Запускаюсь…", "Проверяю VPN и правила защиты"];
+  const on = state.enabled, listed = state.apps.length > 0;
+  if (on && !state.working) return ["scared", "Блокировка не работает", "Брандмауэр Windows выключен или его заменила другая программа."];
+  if (on && listed && !state.vpn) return ["scared", "VPN отключён", "Программы из списка остались без сети"];
+  if (on) return ["awake", "Защита включена", "Без VPN программы из списка остаются без сети"];
+  return ["asleep", "Защита выключена", "Она включится сама, когда откроется программа из списка"];
+}
+
+function home() {
+  const [mood, title, detail] = status();
+  return [mood, [
+    ghostNode(mood), el("h1", {textContent: title}), el("p", {textContent: detail}),
+    state.enabled ? button("Выключить", () => state.apps.length ? go("confirm") : send("disable"), "cloud", {disabled: state.busy})
+                  : button("Включить защиту", () => send("enable"), "cloud", {disabled: state.busy || state.loading}),
+    state.message && el("p", {className: "error", role: "alert", textContent: state.message}),
+    state.access && el("div", {className: "card"}, el("div", {className: "row"}, el("span", {className: "grow", textContent: state.access}),
+      button("Ввести ключ", () => go("key"), "link"))),
+    state.update && el("div", {className: "card"}, el("div", {className: "row"},
+      el("b", {className: "grow", textContent: "Вышла версия " + state.update.version}),
+      button(state.updating ? "Скачиваю…" : "Обновить", () => send("update"), "link", {disabled: state.updating})),
+      state.update.notes && el("small", {className: "notes", textContent: state.update.notes})),
+    el("div", {className: "card"}, el("div", {className: "row"},
+      el("span", {className: "grow"}, el("b", {textContent: "VPN"}), el("small", {textContent: state.vpn ? "Подключён: " + state.vpn : "Не подключён"})),
+      state.vpnApp && !state.vpn && button("Открыть", () => send("openvpn"), "link"),
+      button(state.vpnApp ? state.vpnApp.name : "Выбрать", () => go("vpns"), "link", {title: "Программа, которая открывается при обрыве VPN"}))),
+    el("div", {className: "card"},
+      !state.apps.length && el("span", {textContent: "Добавь программы, которые должны выходить в сеть только через VPN."}),
+      ...state.apps.map(a => el("div", {className: "row"}, icon(a), el("b", {className: "grow", textContent: a.name}),
+        button("✕", () => send("remove", a.path), "", {ariaLabel: "Убрать " + a.name, title: "Убрать " + a.name}))),
+      el("div", {}, button("+ Добавить программу", () => go("apps"), "link"))),
+    el("footer", {}, button("Настройки", () => go("settings")), button("Как это работает", () => go("help")), button("Выйти", () => send("quit"), "", {title: "Защита продолжит работать"})),
+  ]];
+}
+
+function picker(title, hint, cmd) {
+  const choose = path => { send(cmd, path); go("home"); };
+  return ["awake", [back(title), el("p", {textContent: hint}),
+    el("div", {className: "card list"}, ...(state.running || []).map(a => button(a.name, () => choose(a.path), "", {title: a.path}))),
+    button("Выбрать файл…", () => { send("pick", cmd); go("home"); }, "cloud")]];
+}
+const back = title => el("div", {className: "row", style: "width:100%"}, button("‹ Назад", () => go("home")), el("b", {textContent: title}));
+
+function confirmOff() {
+  return ["asleep", [el("h1", {textContent: "Выключить защиту?"}),
+    el("p", {textContent: "Без неё программы вышли бы с обычным IP, поэтому они закроются. Несохранённое в них может пропасть."}),
+    el("div", {className: "card"}, ...state.apps.map(a => el("div", {className: "row"}, icon(a), el("b", {textContent: a.name})))),
+    button("Закрыть и выключить", () => { send("disable"); go("home"); }, "cloud"), button("Отмена", () => go("home"))]];
+}
+
+function settings() {
+  const row = (title, detail, on, cmd) => el("label", {className: "row top"},
+    el("span", {className: "grow"}, el("b", {textContent: title}), el("small", {textContent: detail})),
+    el("input", {type: "checkbox", checked: on, onchange: e => send(cmd, e.target.checked)}));
+  return ["awake", [back("Настройки"), el("div", {className: "card"},
+    row("Веб-страницы в программах", "Сайты, открытые внутри программ, тоже идут только через VPN. Если из-за этого не открывается сам VPN, выключи.", state.webViews, "webviews"),
+    el("hr"),
+    row("Запуск вместе с Windows", "AppRoute откроется сам, когда ты войдёшь в систему.", state.autostart, "autostart"),
+    state.version && el("hr"),
+    state.version && el("div", {className: "row top"},
+      el("span", {className: "grow"}, el("b", {textContent: "Версия " + state.version}), el("small", {textContent: state.updateText || "Обновления проверяются раз в день."})),
+      button("Проверить", () => send("checkupdate"), "link"))),
+    state.message && el("p", {className: "error", role: "alert", textContent: state.message})]];
+}
+
+function setupPage() {
+  const old = state.old;
+  return ["awake", [ghostNode("awake"), el("h1", {textContent: old ? "Обновить AppRoute" : "Установить AppRoute"}),
+    el("p", {textContent: old ? `Сейчас стоит версия ${old}, будет ${state.setup}. Настройки и список программ сохранятся.`
+      : "Выбранные программы будут выходить в сеть только через VPN."}),
+    !old && el("div", {className: "card"},
+      el("span", {}, el("b", {textContent: "Меню «Пуск»"}), el("small", {textContent: "Там появится ярлык AppRoute."})),
+      el("span", {}, el("b", {textContent: "Запуск вместе с Windows"}), el("small", {textContent: "Его можно выключить в настройках AppRoute."}))),
+    state.message && el("p", {className: "error", role: "alert", textContent: state.message}),
+    button(state.busy ? "Устанавливаю…" : old ? "Обновить" : "Установить", () => send("install"), "cloud", {disabled: state.busy}),
+    button("Отмена", () => send("quit"), "", {disabled: state.busy})]];
+}
+
+let draft = "";
+function keyPage() {
+  const first = !state.apps.length;
+  const enter = () => { send("key", draft); };
+  return [first ? "asleep" : "awake", [first ? ghostNode("asleep") : back("Ключ доступа"), first && el("h1", {textContent: "Введи ключ доступа"}),
+    el("p", {textContent: first ? "Его выдаёт автор AppRoute." : state.access}),
+    el("input", {type: "text", id: "key", value: draft, placeholder: "AR-…", ariaLabel: "Ключ доступа", spellcheck: false, autocomplete: "off",
+      oninput: e => draft = e.target.value, onkeydown: e => e.key === "Enter" && enter()}),
+    state.message && el("p", {className: "error", role: "alert", textContent: state.message}),
+    button("Продолжить", enter, "cloud"), first && button("Выйти", () => send("quit"))]];
+}
+
+const helpTexts = [
+  ["Что делает защита", "Программы из списка выходят в сеть только через VPN. Если VPN пропал, сеть для них закрывается, даже когда AppRoute не запущен."],
+  ["Проверь перед использованием", "Добавь браузер, отключи VPN и открой любой сайт. Он не должен загрузиться. Включи VPN, и сайт откроется."],
+  ["Если VPN отключился", "AppRoute может открыть твою VPN-программу, если она выбрана на главном экране. Подключиться в ней нужно самому."],
+  ["Если выйти из AppRoute", "Блокировка останется. Если программы не выходят в сеть и при включённом VPN, снова открой AppRoute."],
+  ["Если выключить защиту", "Программы из списка закроются, чтобы не выйти в сеть с обычным IP. Сначала сохрани в них свою работу."],
+  ["Как удалить AppRoute", "Открой настройки Windows, раздел «Приложения», и удали AppRoute там. Блокировка снимется, программы из списка закроются."],
+  ["Если ключ доступа закончился", "Уже настроенная защита продолжит работать. Чтобы добавить программу или включить защиту кнопкой, понадобится новый ключ."],
+  ["После обновления программы", "Новый файл программы может около секунды работать без блокировки."],
+  ["Какие VPN не подойдут", "L2TP и PPTP не распознаются: с ними программы из списка останутся без сети."],
+];
+const help = () => ["awake", [back("Как это работает"), el("div", {className: "card list help", tabIndex: 0},
+  ...helpTexts.map(([title, text]) => el("div", {}, el("b", {textContent: title}), el("small", {textContent: text}))))]];
+
+function render() {
+  if (state.setup) view = "setup";
+  else if (state.access && !state.apps.length) view = "key";          // nothing works without a key
+  else if (view === "key" && !state.access) { view = "home"; draft = ""; }
+  const typing = document.activeElement?.id === "key";
+  const [mood, nodes] = view === "apps" ? picker("Добавить программу", "Открытые сейчас программы", "add")
+    : view === "vpns" ? picker("Твой VPN", "AppRoute откроет эту программу, если VPN пропадёт", "vpn")
+    : view === "settings" ? settings() : view === "setup" ? setupPage() : view === "help" ? help() : view === "key" ? keyPage() : view === "confirm" ? confirmOff() : home();
+  document.body.className = mood;
+  const list = document.querySelector(".list"), scroll = list ? list.scrollTop : 0;
+  app.replaceChildren(...nodes.filter(Boolean));
+  if (document.querySelector(".list")) document.querySelector(".list").scrollTop = scroll;
+  if (typing) document.getElementById("key")?.focus();
+  send("size", Math.ceil(document.body.getBoundingClientRect().height));
+}
+// Called by the program. The list of running programs comes only when asked for.
+function update(s) { state = {...s, loading: false, apps: s.apps || [], running: s.running || state.running}; render(); }
+addEventListener("keydown", e => {
+  if (e.key === "F5" || e.ctrlKey && !["KeyV", "KeyC", "KeyX", "KeyA", "KeyZ"].includes(e.code)) e.preventDefault(); // no reload, print or zoom
+  if (e.key === "Escape") state.busy || (view === "home" || view === "setup" ? send("hide") : go("home"));
+});
+render();
+send("refresh");
+</script>
+</html>
