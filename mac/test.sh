@@ -53,6 +53,11 @@ Y
 vpn_off() {   # returns once the tunnel is really gone, so any connection after that is a leak
   sudo pkill -9 -f "^$HOME/vpn/tunnel"; while pgrep -f "^$HOME/vpn/tunnel" > /dev/null; do :; done
 }
+route_back() {   # macOS puts the normal default route back when a real VPN ends
+  sudo route -q -n delete -ifscope "$PHYS" default > /dev/null; sudo route -q -n delete default > /dev/null 2>&1
+  sudo route -q -n add default "$GATE" > /dev/null
+}
+trap 'sudo pkill -9 -f "^$HOME/vpn/tunnel"; route_back' EXIT   # without it the machine cannot even report
 leaks() { # quick attempts for 8 seconds, prints when one got through
   local end=$((SECONDS + 8)) start n=0; start=$(perl -MTime::HiRes=time -e 'print time')
   while [ $SECONDS -lt $end ]; do
@@ -72,8 +77,7 @@ check "right country opens it again" until_ok 8 online "$PROBE"
 [ $FAILED = 0 ] || { netstat -rn -f inet | head -24; ifconfig utun50; sudo tail -15 "$BASE/work/core.log"; tail -5 "$HOME/vpn/log"; }
 for i in 1 2; do
   vpn_off; check "VPN drops ($i): no network at all" leaks
-  # macOS puts the normal default route back when a real VPN ends
-  sudo route -q -n delete -ifscope "$PHYS" default > /dev/null; sudo route -q -n add default "$GATE" > /dev/null
+  route_back
   check "VPN drops ($i): still none after the route returns" leaks
   [ $i = 2 ] || { vpn_on; check "VPN returns ($i): online" until_ok 12 online "$PROBE"; }
 done
@@ -82,7 +86,7 @@ done
 vpn_on 198.18.0.1/16
 check "VPN at 198.18.0.1: online" until_ok 12 online "$PROBE"
 check "VPN at 198.18.0.1: others online" online /usr/bin/curl
-vpn_off; check "VPN at 198.18.0.1 drops: no network at all" leaks
+vpn_off; check "VPN at 198.18.0.1 drops: no network at all" leaks; route_back
 
 check "uninstalls" sudo bash "$APP/Contents/Resources/uninstall.sh"
 check "nothing is left" bash -c "! test -e '$BASE' && ! test -e /Library/LaunchDaemons/local.approute.daemon.plist && ! pgrep -f '$BASE'"

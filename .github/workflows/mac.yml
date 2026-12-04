@@ -18,6 +18,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: ./build.sh dist && mac/dmg.sh dist
       - run: mac/test.sh
+        timeout-minutes: 6
       - uses: actions/upload-artifact@v4
         if: always()
         with:
