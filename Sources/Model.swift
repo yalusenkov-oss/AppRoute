@@ -293,6 +293,7 @@ final class Model: ObservableObject {
     var countries: [String] { settings.countries ?? [] }
     var countryNow: String { country }
     var canLimitCountries: Bool { Core.canLimitCountries }
+    var serviceOutdated: Bool { installed && Core.outdated }
 
     /// Until the country is known, limited apps stay blocked.
     private var countryOK: Bool { countries.isEmpty || countries.contains(country) }
@@ -393,10 +394,13 @@ final class Model: ObservableObject {
         Task {
             do {
                 let app = Bundle.main.bundleURL
-                try await update.install(over: app)
+                let unpacked = try await update.install(over: app)
                 let restart = Process()
                 restart.executableURL = URL(fileURLWithPath: "/bin/sh")
-                restart.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; open \"$2\"", "sh", "\(getpid())", app.path]
+                // macOS would go on listing the unpacked copy as one more AppRoute.
+                let forget = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+                restart.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; \"$3\" -u \"$4\"; open \"$2\"",
+                                     "sh", "\(getpid())", app.path, forget, unpacked]
                 try restart.run()
                 NSApp.terminate(nil)
             } catch {
@@ -420,7 +424,7 @@ final class Model: ObservableObject {
             let out = await runAsAdmin("install", [source, Core.dataDir.path])
             busy = false
             installed = Core.installed
-            message = installed ? "" : out
+            message = Core.outdated ? out : ""
         }
     }
 

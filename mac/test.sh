@@ -36,15 +36,15 @@ check "others do" until_ok 10 online /usr/bin/curl
 PHYS=$(netstat -rn -f inet | awk '$1=="default" && $4 !~ /^utun/ {print $4; exit}')
 GATE=$(netstat -rn -f inet | awk '$1=="default" && $4 !~ /^utun/ {print $2; exit}')
 mkdir -p "$HOME/vpn"; sudo cp "$BASE/mihomo" "$HOME/vpn/tunnel"
-cat > "$HOME/vpn/config.yaml" <<Y
+vpn_on() {   # with its own address
+  cat > "$HOME/vpn/config.yaml" <<Y
 mode: rule
 ipv6: false
 interface-name: $PHYS
-dns: {enable: false, fake-ip-range: 100.99.0.1/16}
+dns: {enable: false, fake-ip-range: ${1:-100.99.0.1/16}}
 tun: {enable: true, stack: gvisor, device: utun50, auto-route: false}
 rules: ["MATCH,DIRECT"]
 Y
-vpn_on() {
   sudo "$HOME/vpn/tunnel" -d "$HOME/vpn" > "$HOME/vpn/log" 2>&1 &
   until_ok 10 ifconfig utun50 > /dev/null 2>&1; sleep 1
   sudo route -q -n delete default > /dev/null; sudo route -q -n add default -interface utun50 > /dev/null
@@ -70,13 +70,19 @@ check "others still have it" online /usr/bin/curl
 rule block '^/nonexistent$'
 check "right country opens it again" until_ok 8 online "$PROBE"
 [ $FAILED = 0 ] || { netstat -rn -f inet | head -24; ifconfig utun50; sudo tail -15 "$BASE/work/core.log"; tail -5 "$HOME/vpn/log"; }
-for i in 1 2 3; do
+for i in 1 2; do
   vpn_off; check "VPN drops ($i): no network at all" leaks
   # macOS puts the normal default route back when a real VPN ends
   sudo route -q -n delete -ifscope "$PHYS" default > /dev/null; sudo route -q -n add default "$GATE" > /dev/null
   check "VPN drops ($i): still none after the route returns" leaks
-  [ $i = 3 ] || { vpn_on; check "VPN returns ($i): online" until_ok 12 online "$PROBE"; }
+  [ $i = 2 ] || { vpn_on; check "VPN returns ($i): online" until_ok 12 online "$PROBE"; }
 done
+
+# Many VPN apps use this address.
+vpn_on 198.18.0.1/16
+check "VPN at 198.18.0.1: online" until_ok 12 online "$PROBE"
+check "VPN at 198.18.0.1: others online" online /usr/bin/curl
+vpn_off; check "VPN at 198.18.0.1 drops: no network at all" leaks
 
 check "uninstalls" sudo bash "$APP/Contents/Resources/uninstall.sh"
 check "nothing is left" bash -c "! test -e '$BASE' && ! test -e /Library/LaunchDaemons/local.approute.daemon.plist && ! pgrep -f '$BASE'"

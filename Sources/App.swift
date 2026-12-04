@@ -103,6 +103,14 @@ struct HomePage: View {
                 Button("Вставить ключ", action: model.pasteKey).buttonStyle(.borderless)
             }
         }
+        if model.serviceOutdated {
+            Card {
+                Text("Обнови службу защиты").fontWeight(.medium)
+                Text("С некоторыми VPN старая служба может пропустить приложения в сеть мимо VPN. macOS спросит пароль, интернет прервётся на несколько секунд.")
+                    .font(.callout).foregroundStyle(Color.ink.opacity(0.85)).fixedSize(horizontal: false, vertical: true)
+                Button("Обновить службу", action: model.install).buttonStyle(.borderless).disabled(model.busy)
+            }
+        }
         if let update = model.update { Card { updateRow(update) } }
         if !model.vpns.isEmpty { Card { vpnPicker } }
         Card { apps }

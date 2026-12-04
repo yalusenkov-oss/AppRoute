@@ -13,6 +13,7 @@ source ./release.conf
 echo "$VERSION" > VERSION
 ./build.sh dist
 mac/dmg.sh dist
+rm -rf dist/AppRoute.app   # it is in the archives, and here Spotlight would list it
 windows/build.sh
 cp windows/build/AppRoute.exe windows/build/AppRoute-Windows.zip dist/
 (cd windows && go run ./tools/release sign "$SECRET" "$VERSION" "$NOTES" ../dist/AppRoute.exe ../dist/AppRoute-Mac.zip) > dist/update.json

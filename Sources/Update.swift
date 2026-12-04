@@ -42,8 +42,8 @@ struct Update: Equatable {
         if code != 200 { throw Failure(errorDescription: "сервер ответил \(code)") }
     }
 
-    /// Downloads the new version and puts it in place of `app`.
-    func install(over app: URL) async throws {
+    /// Downloads the new version and puts it in place of `app`. Returns the full path where it was unpacked.
+    func install(over app: URL) async throws -> String {
         let files = FileManager.default
         if app.path.contains("/AppTranslocation/") {
             throw Failure(errorDescription: "перенеси AppRoute в папку «Программы» и открой снова")
@@ -65,6 +65,8 @@ struct Update: Equatable {
         guard unzip.terminationStatus == 0, files.isExecutableFile(atPath: new.path + "/Contents/MacOS/AppRoute") else {
             throw Failure(errorDescription: "архив не распаковался")
         }
+        let path = try new.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath ?? new.path
         _ = try files.replaceItemAt(app, withItemAt: new)
+        return path
     }
 }

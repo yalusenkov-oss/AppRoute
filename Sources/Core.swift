@@ -27,9 +27,12 @@ enum Core {
 
     enum Status: String { case off, locked, on, nofirewall }
     static var status: Status { Status(rawValue: serviceFile("status")) ?? .off }
-    static var installed: Bool { ["2", "3"].contains(serviceFile("version")) && FileManager.default.fileExists(atPath: daemonPlist) }
+    private static var serviceVersion: Int { Int(serviceFile("version")) ?? 0 }
+    static var installed: Bool { serviceVersion >= 2 && FileManager.default.fileExists(atPath: daemonPlist) }
     /// Version 2 still protects, but cannot close the network because of the country.
-    static var canLimitCountries: Bool { serviceFile("version") == "3" }
+    static var canLimitCountries: Bool { serviceVersion >= 3 }
+    /// Versions before 4 use the same address as some VPNs, and then listed apps could get out past the VPN.
+    static var outdated: Bool { serviceVersion < 4 }
 
     private static func serviceFile(_ name: String) -> String {
         let text = try? String(contentsOfFile: "\(serviceDir)/\(name)", encoding: .utf8)

@@ -21,6 +21,7 @@ log-level: warning
 ipv6: __IPV6__
 interface-name: __PHYS__
 find-process-mode: always
+dns: {enable: false, fake-ip-range: 198.19.243.1/24}  # the tunnel's own address; many VPN apps use the default one
 tun:
   enable: true
   stack: mixed
@@ -119,7 +120,7 @@ while :; do
   sleep 1 & wait $!
 done
 R
-echo 3 > "$BASE/version"; chmod 644 "$BASE/version"
+echo 4 > "$BASE/version"; chmod 644 "$BASE/version"
 chown root:wheel "$BASE/run.sh" "$BASE/config.template.yaml" "$BASE/pf.conf"
 chmod 755 "$BASE/run.sh"; chmod 644 "$BASE/config.template.yaml" "$BASE/pf.conf"
 
