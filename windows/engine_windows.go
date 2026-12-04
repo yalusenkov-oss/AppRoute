@@ -68,6 +68,7 @@ type Engine struct {
 	message            string
 	autostart          bool
 	reopened           bool // the VPN program was opened for the current outage
+	down               int  // seconds without a VPN
 	update             *Update
 	updateText         string
 	updating           bool
@@ -220,8 +221,8 @@ func (e *Engine) step(tick int) {
 		}
 	}
 	if e.net.vpnName != "" {
-		e.reopened = false
-	} else if running && e.s.Enabled && e.s.VPNApp != nil && !e.reopened {
+		e.reopened, e.down = false, 0
+	} else if e.down++; e.down > 10 && running && e.s.Enabled && e.s.VPNApp != nil && !e.reopened { // not while it changes the server
 		e.reopened = true
 		openAsUser(e.s.VPNApp.Path)
 	}

@@ -150,6 +150,7 @@ final class Model: ObservableObject {
 
     private var ticks = 0
     private var lastConnect = Date.distantPast
+    private var downSince: Date?
 
     private func tick() {
         if status != Core.status { status = Core.status }
@@ -174,8 +175,12 @@ final class Model: ObservableObject {
 
     /// Connects the chosen VPN while an app that depends on it is running.
     private func keepConnected() {
-        guard enabled, status == .on, !vpns.contains(where: { $0.connected || $0.busy }), let vpn = chosenVPN,
-              Date().timeIntervalSince(lastConnect) > 15,
+        if vpns.contains(where: { $0.connected || $0.busy }) { downSince = nil; return }
+        // A VPN app disconnects for a moment to change the server. Connecting then would bring the old server back.
+        let since = downSince ?? Date()
+        downSince = since
+        guard enabled, status == .on, let vpn = chosenVPN,
+              Date().timeIntervalSince(since) > 10, Date().timeIntervalSince(lastConnect) > 15,
               NSWorkspace.shared.runningApplications.contains(where: isListed) else { return }
         lastConnect = Date()
         Task.detached { _ = Self.run("/usr/sbin/scutil", ["--nc", "start", vpn.name]) }
@@ -207,15 +212,21 @@ final class Model: ObservableObject {
     /// Looks when the VPN changes and then again and again: its server can change without a reconnect.
     private func checkLocation() async {
         let name = activeVPN?.name ?? ""
-        if name != locationVPN {
-            locationVPN = name; nextLocation = .distantPast; lastLocation = Date()
+        // The time of the last connection shows a quick reconnect, which may have changed the server.
+        let connection = name.isEmpty ? "" : await Task.detached {
+            name + (Self.run("/usr/sbin/scutil", ["--nc", "status", name]).split(separator: "\n")
+                .first { $0.contains("LastStatusChangeTime") } ?? "")
+        }.value
+        guard name == activeVPN?.name ?? "" else { return }
+        if connection != locationVPN {
+            locationVPN = connection; nextLocation = .distantPast; lastLocation = Date()
             setLocation("", "")
         }
         if !countries.isEmpty { nextLocation = min(nextLocation, Date().addingTimeInterval(10)) }
         guard !name.isEmpty, Date() > nextLocation else { return }
         nextLocation = Date().addingTimeInterval(60)
         let found = await Task.detached { Self.findLocation() }.value
-        guard name == activeVPN?.name else { return }
+        guard connection == locationVPN else { return }
         if found.ip.isEmpty { nextLocation = Date().addingTimeInterval(5) } else { lastLocation = Date() }
         // One failed answer proves nothing, but after half a minute the country counts as unknown.
         if !found.ip.isEmpty || Date().timeIntervalSince(lastLocation) > 30 { setLocation(found.ip, found.country) }
