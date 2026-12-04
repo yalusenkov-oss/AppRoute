@@ -31,6 +31,7 @@
   small { display: block; color: var(--soft); font-size: 12.5px; }
   b { font-weight: 600; }
   .list { max-height: 300px; overflow-y: auto; gap: 2px; }
+  .place { user-select: text; cursor: text; }
   .notes { white-space: pre-line; overflow-wrap: anywhere; max-height: 110px; overflow-y: auto; }
   .help { max-height: 400px; gap: 12px; }
   .list button { text-align: left; }
@@ -73,6 +74,12 @@ const icon = a => a.icon ? el("img", {src: "data:image/png;base64," + a.icon, al
 
 function ghostNode(mood) { const t = el("template"); t.innerHTML = ghost(mood); return t.content; }
 
+function place() {
+  let country = "";
+  try { if (/^[A-Z]{2}$/.test(state.country) && state.country !== "XX") country = new Intl.DisplayNames(["ru"], {type: "region"}).of(state.country); } catch {}
+  return country ? country + ", " + state.ip : state.ip;
+}
+
 function status() {
   if (state.loading) return ["asleep", "Запускаюсь…", "Проверяю VPN и правила защиты"];
   const on = state.enabled, listed = state.apps.length > 0;
@@ -96,7 +103,8 @@ function home() {
       button(state.updating ? "Скачиваю…" : "Обновить", () => send("update"), "link", {disabled: state.updating})),
       state.update.notes && el("small", {className: "notes", textContent: state.update.notes})),
     el("div", {className: "card"}, el("div", {className: "row"},
-      el("span", {className: "grow"}, el("b", {textContent: "VPN"}), el("small", {textContent: state.vpn ? "Подключён: " + state.vpn : "Не подключён"})),
+      el("span", {className: "grow"}, el("b", {textContent: "VPN"}), el("small", {textContent: state.vpn ? "Подключён: " + state.vpn : "Не подключён"}),
+        state.vpn && el("small", {className: "place", textContent: state.ip ? place() : "Определяю страну и IP…"})),
       state.vpnApp && !state.vpn && button("Открыть", () => send("openvpn"), "link"),
       button(state.vpnApp ? state.vpnApp.name : "Выбрать", () => go("vpns"), "link", {title: "Программа, которая открывается при обрыве VPN"}))),
     el("div", {className: "card"},

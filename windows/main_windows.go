@@ -428,6 +428,7 @@ func main() {
 	if !setup {
 		go engine.run()
 		go engine.watchUpdates()
+		go engine.watchLocation()
 		go finishUpdate()
 	}
 	if !slices.Contains(os.Args, "--hidden") {

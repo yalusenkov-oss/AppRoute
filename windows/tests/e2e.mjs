@@ -92,11 +92,12 @@ await step("without VPN the listed program has no network, others do", async () 
   assert(!online(PROBE), "LEAK: listed program is online"); assert(online(CURL), "another program lost network");
   await sleep(12000); assert(await state("working"), "self-test says the firewall does not block"); await shot("3-blocked");
 });
-await step("with VPN it is online", async () => { vpnOn(); await title("Защита включена"); await until("online", () => online(PROBE)); await shot("4-vpn"); });
+await step("with VPN it is online", async () => { vpnOn(); await title("Защита включена"); await until("online", () => online(PROBE));
+  await until("country and IP", async () => /^\d+\.\d+\.\d+\.\d+$/.test(await state("ip")) && (await js("document.querySelector('.place').textContent")).includes(", ")); await shot("4-vpn"); });
 await step("VPN drops: no network at once", async () => {
   await vpnOff();
   for (let i = 0; i < 8; i++) assert(!online(PROBE, 2), "LEAK after the VPN dropped");
-  assert(online(CURL), "another program lost network");
+  assert(online(CURL), "another program lost network"); assert(!(await state("ip")), "the old IP is still shown");
 });
 await step("VPN drops while AppRoute is closed: still no network", async () => {
   vpnOn(); await title("Защита включена"); await until("online", () => online(PROBE));

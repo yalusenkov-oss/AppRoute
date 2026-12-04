@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -42,6 +43,8 @@ type State struct {
 	Message    string  `json:"message"`
 	Autostart  bool    `json:"autostart"`
 	Running    []App   `json:"running"`
+	IP         string  `json:"ip"` // what websites see through the VPN
+	Country    string  `json:"country"`
 	Access     string  `json:"access"` // what is wrong with the access key
 	Version    string  `json:"version"`
 	Update     *Update `json:"update"`
@@ -50,22 +53,23 @@ type State struct {
 }
 
 type Engine struct {
-	mu         sync.Mutex
-	s          Settings
-	net        network
-	ranges     string
-	covered    map[string]bool // programs that have a rule
-	working    bool
-	failed     bool // some rule could not be created
-	busy       bool
-	stopping   bool
-	message    string
-	autostart  bool
-	reopened   bool // the VPN program was opened for the current outage
-	update     *Update
-	updateText string
-	updating   bool
-	changed    func(State)
+	mu          sync.Mutex
+	s           Settings
+	net         network
+	ranges      string
+	covered     map[string]bool // programs that have a rule
+	working     bool
+	failed      bool // some rule could not be created
+	busy        bool
+	stopping    bool
+	message     string
+	autostart   bool
+	reopened    bool // the VPN program was opened for the current outage
+	update      *Update
+	updateText  string
+	updating    bool
+	ip, country string
+	changed     func(State)
 }
 
 func settingsFile() string {
@@ -222,6 +226,42 @@ func (e *Engine) step(tick int) {
 	}
 }
 
+// watchLocation looks when the VPN changes and then once a minute: its server can change without a new adapter.
+func (e *Engine) watchLocation() {
+	var last string
+	var next time.Time
+	for ; ; time.Sleep(time.Second) {
+		e.mu.Lock()
+		n := e.net
+		now := fmt.Sprint(n.vpnName, n.vpn)
+		if now != last {
+			last, next = now, time.Time{}
+			e.setLocation("", "")
+		}
+		e.mu.Unlock()
+		if n.vpnName == "" || time.Now().Before(next) {
+			continue
+		}
+		ip, country := location(n.vpn)
+		next = time.Now().Add(time.Minute)
+		if ip == "" {
+			next = time.Now().Add(5 * time.Second)
+		}
+		e.mu.Lock()
+		if fmt.Sprint(e.net.vpnName, e.net.vpn) == last {
+			e.setLocation(ip, country)
+		}
+		e.mu.Unlock()
+	}
+}
+
+func (e *Engine) setLocation(ip, country string) {
+	if ip != e.ip || country != e.country {
+		e.ip, e.country = ip, country
+		e.changed(e.state())
+	}
+}
+
 func sameState(a, b State) bool {
 	x, _ := json.Marshal(a)
 	y, _ := json.Marshal(b)
@@ -230,6 +270,7 @@ func sameState(a, b State) bool {
 
 func (e *Engine) state() State {
 	return State{Settings: e.s, VPN: e.net.vpnName, Working: e.working && !e.failed, Busy: e.busy, Message: e.message, Autostart: e.autostart,
+		IP: e.ip, Country: e.country,
 		Access: keyProblem(e.s.Key, e.s.Revoked, time.Now()), Version: version, Update: e.update, UpdateText: e.updateText, Updating: e.updating}
 }
 

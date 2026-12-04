@@ -14,6 +14,7 @@ final class Model: ObservableObject {
     @Published var busy = false
     @Published var showSettings = false  // view state: @State needs full Xcode with this SDK
 
+    @Published var location = ""  // country and IP that websites see through the VPN
     @Published var update: Update?
     @Published var updateText = "Обновления проверяются раз в день."
     @Published var updating = false
@@ -159,6 +160,7 @@ final class Model: ObservableObject {
                 save()
             }
             keepConnected()
+            await checkLocation()
         }
     }
 
@@ -169,6 +171,35 @@ final class Model: ObservableObject {
               NSWorkspace.shared.runningApplications.contains(where: isListed) else { return }
         lastConnect = Date()
         Task.detached { _ = Self.run("/usr/sbin/scutil", ["--nc", "start", vpn.name]) }
+    }
+
+    private var locationVPN = ""
+    private var nextLocation = Date.distantPast
+
+    /// Looks when the VPN changes and then once a minute: its server can change without a reconnect.
+    private func checkLocation() async {
+        let name = activeVPN?.name ?? ""
+        if name != locationVPN { locationVPN = name; location = ""; nextLocation = .distantPast }
+        guard !name.isEmpty, Date() > nextLocation else { return }
+        nextLocation = Date().addingTimeInterval(60)
+        let found = await Task.detached { Self.findLocation() }.value
+        guard name == activeVPN?.name else { return }
+        if found.isEmpty { nextLocation = Date().addingTimeInterval(5) }
+        if location != found { location = found }
+    }
+
+    /// Asks through the VPN's own interface, so it can never show the normal IP by mistake.
+    nonisolated private static func findLocation() -> String {
+        let text = run("/bin/sh", ["-c", """
+            v=$(netstat -rn -f inet | awk '($1=="default" || $1=="0/1") && $4 ~ /^utun/ && $4 != "utun99" {print $4; exit}')
+            [ -n "$v" ] && exec curl -4 -s -m 10 --interface "$v" https://www.cloudflare.com/cdn-cgi/trace
+            """])
+        func field(_ name: String) -> String {
+            text.split(separator: "\n").first { $0.hasPrefix(name + "=") }.map { String($0.dropFirst(name.count + 1)) } ?? ""
+        }
+        let ip = field("ip"), code = field("loc")
+        let country = code == "XX" ? nil : Locale(identifier: "ru_RU").localizedString(forRegionCode: code)
+        return ip.isEmpty ? "" : [country, ip].compactMap { $0 }.joined(separator: ", ")
     }
 
     var activeVPN: VPN? { vpns.first(where: \.connected) }

@@ -144,6 +144,10 @@ struct HomePage: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("VPN").fontWeight(.medium)
                 Text(model.activeVPN == nil ? "Не подключён" : "Подключён").font(.caption).foregroundStyle(Color.ink.opacity(0.75))
+                if model.activeVPN != nil {
+                    Text(model.location.isEmpty ? "Определяю страну и IP…" : model.location)
+                        .font(.caption).foregroundStyle(Color.ink.opacity(0.75)).textSelection(.enabled)
+                }
             }
             Spacer()
             Menu {
