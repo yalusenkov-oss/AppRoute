@@ -4,7 +4,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -277,7 +276,13 @@ func (e *Engine) setLocation(ip, country string) {
 // setNetwork forgets the country together with the VPN it belonged to.
 func (e *Engine) setNetwork(n network) {
 	e.net = n
-	if key := fmt.Sprint(n.vpnName, n.vpn); key != e.netKey {
+	key := n.vpnName
+	for _, a := range n.vpn {
+		if a.Is4() && !a.IsLinkLocalUnicast() { // Windows adds the others seconds after the VPN connects
+			key += " " + a.String()
+		}
+	}
+	if key != e.netKey {
 		e.netKey, e.ip, e.country = key, "", ""
 	}
 }
