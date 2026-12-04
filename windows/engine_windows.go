@@ -47,7 +47,8 @@ type State struct {
 	IP         string  `json:"ip"` // what websites see through the VPN
 	Country    string  `json:"country"`
 	CountryOK  bool    `json:"countryOK"`
-	Access     string  `json:"access"` // what is wrong with the access key
+	IPCheck    string  `json:"ipCheck"` // asked for by the user: "busy", "failed" or ""
+	Access     string  `json:"access"`  // what is wrong with the access key
 	Version    string  `json:"version"`
 	Update     *Update `json:"update"`
 	UpdateText string  `json:"updateText"`
@@ -69,6 +70,7 @@ type Engine struct {
 	autostart          bool
 	reopened           bool // the VPN program was opened for the current outage
 	down               int  // seconds without a VPN
+	ipCheck            string
 	update             *Update
 	updateText         string
 	updating           bool
@@ -238,6 +240,10 @@ func (e *Engine) watchLocation() {
 	for ; ; time.Sleep(time.Second) {
 		e.mu.Lock()
 		n, key, limited := e.net, e.netKey, len(e.s.Countries) > 0
+		if n.vpnName == "" {
+			e.ipCheck = ""
+		}
+		forced := e.ipCheck == "busy"
 		e.mu.Unlock()
 		if key != last {
 			last, next, seen = key, time.Time{}, time.Now()
@@ -245,7 +251,7 @@ func (e *Engine) watchLocation() {
 		if soon := time.Now().Add(10 * time.Second); limited && next.After(soon) {
 			next = soon
 		}
-		if n.vpnName == "" || time.Now().Before(next) {
+		if n.vpnName == "" || !forced && time.Now().Before(next) {
 			continue
 		}
 		asked := time.Now()
@@ -258,6 +264,13 @@ func (e *Engine) watchLocation() {
 		// One failed answer proves nothing, but after half a minute the country counts as unknown.
 		if e.netKey == key && (ip != "" || time.Since(seen) > 30*time.Second) {
 			e.setLocation(ip, country)
+		}
+		if forced || ip != "" && e.ipCheck == "failed" {
+			e.ipCheck = ""
+			if ip == "" {
+				e.ipCheck = "failed"
+			}
+			e.changed(e.state())
 		}
 		e.mu.Unlock()
 		if ip != "" {
@@ -325,7 +338,7 @@ func sameState(a, b State) bool {
 
 func (e *Engine) state() State {
 	return State{Settings: e.s, VPN: e.net.vpnName, Working: e.working && !e.failed, Busy: e.busy, Message: e.message, Autostart: e.autostart,
-		IP: e.ip, Country: e.country, CountryOK: e.countryOK(),
+		IP: e.ip, Country: e.country, CountryOK: e.countryOK(), IPCheck: e.ipCheck,
 		Access: keyProblem(e.s.Key, e.s.Revoked, time.Now()), Version: version, Update: e.update, UpdateText: e.updateText, Updating: e.updating}
 }
 
@@ -425,6 +438,8 @@ func (e *Engine) do(cmd, arg string) {
 		}
 		e.save()
 		e.applyRanges()
+	case "checkip":
+		e.ipCheck = "busy" // watchLocation does it
 	case "checkupdate":
 		go e.checkUpdate()
 	case "update":

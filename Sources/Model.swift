@@ -202,6 +202,18 @@ final class Model: ObservableObject {
         }
     }
 
+    enum IPCheck { case idle, busy, failed }
+    @Published private(set) var ipCheck = IPCheck.idle
+
+    func recheckIP() {
+        ipCheck = .busy
+        Task {
+            try? await Task.sleep(nanoseconds: 500_000_000)   // an instant answer would look like a dead button
+            let found = await checkLocation(now: true)
+            ipCheck = found || activeVPN == nil ? .idle : .failed
+        }
+    }
+
     private var locationVPN = ""
     private var nextLocation = Date.distantPast
     private var lastLocation = Date.distantPast
@@ -210,26 +222,29 @@ final class Model: ObservableObject {
     private var blocked = false
 
     /// Looks when the VPN changes and then again and again: its server can change without a reconnect.
-    private func checkLocation() async {
+    /// Whether the country and IP were found.
+    @discardableResult private func checkLocation(now: Bool = false) async -> Bool {
         let name = activeVPN?.name ?? ""
         // The time of the last connection shows a quick reconnect, which may have changed the server.
         let connection = name.isEmpty ? "" : await Task.detached {
             name + (Self.run("/usr/sbin/scutil", ["--nc", "status", name]).split(separator: "\n")
                 .first { $0.contains("LastStatusChangeTime") } ?? "")
         }.value
-        guard name == activeVPN?.name ?? "" else { return }
+        guard name == activeVPN?.name ?? "" else { return false }
         if connection != locationVPN {
             locationVPN = connection; nextLocation = .distantPast; lastLocation = Date()
             setLocation("", "")
         }
         if !countries.isEmpty { nextLocation = min(nextLocation, Date().addingTimeInterval(10)) }
-        guard !name.isEmpty, Date() > nextLocation else { return }
+        guard !name.isEmpty, now || Date() > nextLocation else { return false }
         nextLocation = Date().addingTimeInterval(60)
         let found = await Task.detached { Self.findLocation() }.value
-        guard connection == locationVPN else { return }
+        guard connection == locationVPN else { return false }
         if found.ip.isEmpty { nextLocation = Date().addingTimeInterval(5) } else { lastLocation = Date() }
         // One failed answer proves nothing, but after half a minute the country counts as unknown.
         if !found.ip.isEmpty || Date().timeIntervalSince(lastLocation) > 30 { setLocation(found.ip, found.country) }
+        if !found.ip.isEmpty, ipCheck == .failed { ipCheck = .idle }
+        return !found.ip.isEmpty
     }
 
     private func setLocation(_ ip: String, _ country: String) {

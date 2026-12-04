@@ -97,7 +97,9 @@ await step("with VPN it is online", async () => { vpnOn(); await title("Защи
   const shown = () => js("document.querySelector('.ip').textContent"), ip = await state("ip");
   assert((await shown()).endsWith(".•••.•••"), "IP is not hidden: " + await shown()); await shot("4-vpn");
   await js("document.querySelector('.ip').click()"); assert(await shown() === ip, "click does not show the IP");
-  await until("IP hides again", async () => (await shown()).endsWith("•"), 20); });
+  await until("IP hides again", async () => (await shown()).endsWith("•"), 20);
+  await js("document.querySelector('.recheck').click()"); await until("check starts", async () => (await state("ipCheck")) === "busy", 5);
+  await until("check ends", async () => (await state("ipCheck")) === "", 20); assert(await state("ip") === ip, "IP lost after the check"); });
 await step("wrong country cuts the network, even for an open connection", async () => {
   const now = await state("country"); assert(/^[A-Z]{2}$/.test(now), "country unknown");
   // Gives up by itself when nothing arrives for 5 seconds.

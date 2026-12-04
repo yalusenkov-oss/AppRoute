@@ -154,6 +154,11 @@ struct HomePage: View {
                         .buttonStyle(.plain).help(model.ipShown ? "Скрыть IP" : "Показать IP полностью")
                         .accessibilityHint(model.ipShown ? "Скрыть IP" : "Показать IP полностью")
                     }
+                    Button(action: model.recheckIP) {
+                        Text(model.ipCheck == .busy ? "Проверяю…" : model.ipCheck == .failed ? "Не удалось, проверить ещё раз" : "Проверить IP")
+                            .font(.caption).foregroundStyle(Color.haze).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).disabled(model.ipCheck == .busy)
                 }
             }
             Spacer()

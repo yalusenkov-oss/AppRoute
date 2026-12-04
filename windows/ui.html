@@ -33,6 +33,7 @@
   .list { max-height: 300px; overflow-y: auto; gap: 2px; }
   .pick { padding: 5px 4px; min-height: 34px; }
   .ip { padding: 3px 4px; margin: -3px -4px; cursor: pointer; font-variant-numeric: tabular-nums; }
+  .recheck { padding: 3px 4px; margin: 1px -4px -3px; }
   .notes { white-space: pre-line; overflow-wrap: anywhere; max-height: 110px; overflow-y: auto; }
   .help { max-height: 400px; gap: 12px; }
   .list button { text-align: left; }
@@ -112,7 +113,9 @@ function home() {
       state.update.notes && el("small", {className: "notes", textContent: state.update.notes})),
     el("div", {className: "card"}, el("div", {className: "row"},
       el("span", {className: "grow"}, el("b", {textContent: "VPN"}), el("small", {textContent: state.vpn ? "Подключён: " + state.vpn : "Не подключён"}),
-        state.vpn && el("small", {className: "place"}, ...(state.ip ? place() : ["Определяю страну и IP…"]))),
+        state.vpn && el("small", {className: "place"}, ...(state.ip ? place() : ["Определяю страну и IP…"])),
+        state.vpn && el("small", {}, button({busy: "Проверяю…", failed: "Не удалось, проверить ещё раз"}[state.ipCheck] || "Проверить IP",
+          () => send("checkip"), "link recheck", {disabled: state.ipCheck === "busy"}))),
       state.vpnApp && !state.vpn && button("Открыть", () => send("openvpn"), "link"),
       button(state.vpnApp ? state.vpnApp.name : "Выбрать", () => go("vpns"), "link", {title: "Программа, которая открывается при обрыве VPN"}))),
     el("div", {className: "card"},
