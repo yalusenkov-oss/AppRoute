@@ -16,9 +16,9 @@ hdiutil attach -quiet dist/AppRoute-Mac.dmg && ditto /Volumes/AppRoute/AppRoute.
 check "copied from the disk image" codesign --verify --strict "$APP"
 check "probe has network before the test" online "$PROBE"
 
-open "$APP"; sleep 8
+open "$APP"
+check "app writes its rules" until_ok 60 test -s "$DATA/rules/vpn.txt"; sleep 3
 check "app runs" pgrep -x AppRoute
-check "app writes its rules" test -s "$DATA/rules/vpn.txt"
 screencapture -x "$SHOTS/first-run.png" 2>/dev/null
 pkill -x AppRoute; sleep 1
 
@@ -29,6 +29,7 @@ check "service installs" sudo bash "$APP/Contents/Resources/install.sh" "$TUNNEL
 check "service file has no download mark" bash -c "! xattr '$BASE/mihomo' | grep -q quarantine"
 rule vpn "^$PROBE\$"; printf direct > "$DATA/enabled"
 check "protection starts" until_ok 40 status_is on
+[ $FAILED = 0 ] || exit 1   # the rest would prove nothing
 check "without VPN the listed program has no network" blocked
 check "others do" until_ok 10 online /usr/bin/curl
 
