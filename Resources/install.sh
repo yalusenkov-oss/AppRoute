@@ -30,10 +30,11 @@ proxies:
   - __VPN__
 Y
   echo "rule-providers:"
-  for f in vpn bypass; do echo "  $f: {type: file, behavior: classical, format: text, path: \"$DATA/rules/$f.txt\"}"; done
+  for f in vpn bypass block; do echo "  $f: {type: file, behavior: classical, format: text, path: \"$DATA/rules/$f.txt\"}"; done
   echo "rules:"
   echo "  - PROCESS-PATH,$BASE/mihomo,PHYS"
   echo "  - RULE-SET,bypass,PHYS"   # the VPN apps' own tunnels
+  echo "  - RULE-SET,block,REJECT"  # the same apps while the VPN is in a country that is not allowed
   echo "  - RULE-SET,vpn,VPN"       # apps tied to whichever VPN is connected on this Mac
   # Traffic whose app cannot be identified is blocked: it might belong to a protected app.
   echo "  - PROCESS-PATH-REGEX,/mDNSResponder$,__DNS__"
@@ -116,7 +117,7 @@ while :; do
   sleep 1 & wait $!
 done
 R
-echo 2 > "$BASE/version"; chmod 644 "$BASE/version"
+echo 3 > "$BASE/version"; chmod 644 "$BASE/version"
 chown root:wheel "$BASE/run.sh" "$BASE/config.template.yaml" "$BASE/pf.conf"
 chmod 755 "$BASE/run.sh"; chmod 644 "$BASE/config.template.yaml" "$BASE/pf.conf"
 

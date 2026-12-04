@@ -15,7 +15,7 @@ icons = [
 ]
 
 # The program's own page with sample data. 203.0.113.x is reserved for examples.
-state = dict(enabled=True, working=True, vpn="Мой VPN", vpnApp=None, ip="203.0.113.24", country="AT", access="", version="1.0",
+state = dict(enabled=True, working=True, vpn="Мой VPN", vpnApp=None, ip="203.0.113.24", country="AT", countryOK=True, access="", version="1.0",
              apps=[dict(name=n, path=n, icon="x") for n, _ in icons])
 ui = (here.parent / "windows/ui.html").read_text()
 ui = ui.replace("</script>\n</html>", f"""update({json.dumps(state)});

@@ -303,7 +303,7 @@ func changed(s State) {
 		now := "awake"
 		if !s.Enabled {
 			now = "asleep"
-		} else if !s.Working || (len(s.Apps) > 0 && s.VPN == "") {
+		} else if !s.Working || (len(s.Apps) > 0 && (s.VPN == "" || !s.CountryOK)) {
 			now = "scared"
 		}
 		if now != mood {

@@ -16,7 +16,7 @@ struct AppRouteApp: App {
 extension Model {
     var mood: Ghost.Mood {
         switch status {
-        case .on: return vpnMissing ? .scared : .awake
+        case .on: return vpnMissing || wrongCountry ? .scared : .awake
         case .off: return .asleep
         case .locked, .nofirewall: return .scared
         }
@@ -235,6 +235,8 @@ struct SettingsPage: View {
             SettingRow(title: "Запуск вместе с маком",
                        detail: "AppRoute откроется сам, когда ты войдёшь в систему.",
                        isOn: Binding(get: { model.loginItem }, set: model.setLoginItem))
+            Divider()
+            countries
             if model.canUpdate {
                 Divider()
                 HStack(alignment: .top, spacing: 12) {
@@ -248,6 +250,42 @@ struct SettingsPage: View {
                 }
             }
         }
+    }
+}
+
+extension SettingsPage {
+    private var countries: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Разрешённые страны").fontWeight(.semibold)
+                Text(detail).font(.callout).foregroundStyle(Color.ink.opacity(0.85))
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if model.canLimitCountries {
+                Menu("Выбрать") {
+                    Button("Любая страна") { model.setCountries([]) }
+                    if !model.countryNow.isEmpty { choice(model.countryNow) }
+                    Divider()
+                    ForEach(Model.allCountries, id: \.self, content: choice)
+                }
+                .menuStyle(.borderlessButton).fixedSize()
+            } else {
+                Button("Обновить службу", action: model.install).buttonStyle(.borderless).disabled(model.busy)
+            }
+        }
+    }
+
+    private var detail: String {
+        if !model.canLimitCountries { return "Сначала обнови службу защиты: macOS спросит пароль, интернет прервётся на несколько секунд." }
+        if model.countries.isEmpty { return "Подходит любая страна VPN." }
+        return model.countries.map(Model.countryName).joined(separator: ", ") + ". В другой стране приложения из списка останутся без сети."
+    }
+
+    private func choice(_ code: String) -> some View {
+        Toggle(Model.countryName(code), isOn: Binding(
+            get: { model.countries.contains(code) },
+            set: { on in model.setCountries(on ? model.countries + [code] : model.countries.filter { $0 != code }) }))
     }
 }
 

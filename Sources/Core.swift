@@ -13,6 +13,7 @@ struct Settings: Codable {
     var vpn: String?       // which VPN to connect when none is
     var key: String?       // access key
     var revoked: [String]?
+    var countries: [String]?  // where the VPN may come out, nil or empty for anywhere
     var restDirect: Bool?  // unlisted apps skip the VPN
 }
 
@@ -26,7 +27,9 @@ enum Core {
 
     enum Status: String { case off, locked, on, nofirewall }
     static var status: Status { Status(rawValue: serviceFile("status")) ?? .off }
-    static var installed: Bool { serviceFile("version") == "2" && FileManager.default.fileExists(atPath: daemonPlist) }
+    static var installed: Bool { ["2", "3"].contains(serviceFile("version")) && FileManager.default.fileExists(atPath: daemonPlist) }
+    /// Version 2 still protects, but cannot close the network because of the country.
+    static var canLimitCountries: Bool { serviceFile("version") == "3" }
 
     private static func serviceFile(_ name: String) -> String {
         let text = try? String(contentsOfFile: "\(serviceDir)/\(name)", encoding: .utf8)
@@ -42,7 +45,7 @@ enum Core {
 
     /// The service reloads these files itself. They must never be empty, or it keeps the old rules.
     /// `vpnBundles` are the VPN apps: their own tunnel must not be routed into itself.
-    static func writeRules(_ settings: Settings, vpnBundles: [String]) throws {
+    static func writeRules(_ settings: Settings, vpnBundles: [String], blocked: Bool) throws {
         var listed = settings.apps.map { pattern(for: $0.path) }
         // macOS loads web pages and background downloads for every app in shared processes, so they cannot
         // be told apart by app.
@@ -50,6 +53,7 @@ enum Core {
             listed += ["/com\\.apple\\.WebKit\\.Networking$", "/nsurlsessiond$"]
         }
         if listed.isEmpty { listed = ["^/nonexistent$"] }
+        try writeRule("block", blocked ? listed : ["^/nonexistent$"])
         try writeRule("vpn", listed)
         try writeRule("bypass", vpnBundles.map { pattern(for: $0) + "Contents/PlugIns/" } + ["^/Library/SystemExtensions/"])
     }

@@ -98,13 +98,27 @@ await step("with VPN it is online", async () => { vpnOn(); await title("Защи
   assert((await shown()).endsWith(".•••.•••"), "IP is not hidden: " + await shown()); await shot("4-vpn");
   await js("document.querySelector('.ip').click()"); assert(await shown() === ip, "click does not show the IP");
   await until("IP hides again", async () => (await shown()).endsWith("•"), 20); });
+await step("wrong country cuts the network, even for an open connection", async () => {
+  const now = await state("country"); assert(/^[A-Z]{2}$/.test(now), "country unknown");
+  // Gives up by itself when nothing arrives for 5 seconds.
+  const p = spawn(PROBE, ["-sL", "--limit-rate", "300k", "--speed-limit", "1", "--speed-time", "5", "-o", "NUL", "https://go.dev/dl/go1.26.1.src.tar.gz"], { stdio: "ignore" });
+  await sleep(4000); assert(p.exitCode === null, "download did not start");
+  await js('send("countries", "AQ")'); await title("Не та страна"); await shot("5-country");
+  for (let i = 0; i < 3; i++) assert(!online(PROBE, 3), "LEAK through the wrong country");
+  assert(online(CURL), "another program lost network");
+  await until("open connection cut", () => p.exitCode !== null, 25); assert(p.exitCode !== 0, "the open connection went on");
+  await sleep(12000); assert(await state("country") === now, "AppRoute lost sight of the country");
+});
+await step("right country opens it again", async () => {
+  await js('send("countries", "AQ," + state.country)'); await title("Защита включена"); await until("online", () => online(PROBE));
+});
 await step("VPN drops: no network at once", async () => {
   await vpnOff();
   for (let i = 0; i < 8; i++) assert(!online(PROBE, 2), "LEAK after the VPN dropped");
   assert(online(CURL), "another program lost network"); assert(!(await state("ip")), "the old IP is still shown");
 });
 await step("VPN drops while AppRoute is closed: still no network", async () => {
-  vpnOn(); await title("Защита включена"); await until("online", () => online(PROBE));
+  vpnOn(); await title("Защита включена"); await until("online", () => online(PROBE)); await js('send("countries", "")');
   await click("Выйти"); await until("closed", () => !ps("(Get-Process AppRoute -ErrorAction SilentlyContinue).Id"));
   assert(online(PROBE), "lost network with the VPN on");
   await vpnOff(); for (let i = 0; i < 5; i++) assert(!online(PROBE, 2), "LEAK with AppRoute closed");

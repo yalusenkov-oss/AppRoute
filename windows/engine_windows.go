@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,13 +26,14 @@ type App struct {
 }
 
 type Settings struct {
-	Apps     []App    `json:"apps"`
-	Enabled  bool     `json:"enabled"`
-	WebViews bool     `json:"webViews"`
-	VPNApp   *App     `json:"vpnApp"`
-	Key      string   `json:"key"`
-	Revoked  []string `json:"revoked"`
-	Rule     string   `json:"rule"` // name of the current firewall rules
+	Apps      []App    `json:"apps"`
+	Enabled   bool     `json:"enabled"`
+	WebViews  bool     `json:"webViews"`
+	VPNApp    *App     `json:"vpnApp"`
+	Key       string   `json:"key"`
+	Revoked   []string `json:"revoked"`
+	Countries []string `json:"countries"` // where the VPN may come out, empty for anywhere
+	Rule      string   `json:"rule"`      // name of the current firewall rules
 }
 
 // State is what the window shows.
@@ -45,6 +47,7 @@ type State struct {
 	Running    []App   `json:"running"`
 	IP         string  `json:"ip"` // what websites see through the VPN
 	Country    string  `json:"country"`
+	CountryOK  bool    `json:"countryOK"`
 	Access     string  `json:"access"` // what is wrong with the access key
 	Version    string  `json:"version"`
 	Update     *Update `json:"update"`
@@ -53,23 +56,24 @@ type State struct {
 }
 
 type Engine struct {
-	mu          sync.Mutex
-	s           Settings
-	net         network
-	ranges      string
-	covered     map[string]bool // programs that have a rule
-	working     bool
-	failed      bool // some rule could not be created
-	busy        bool
-	stopping    bool
-	message     string
-	autostart   bool
-	reopened    bool // the VPN program was opened for the current outage
-	update      *Update
-	updateText  string
-	updating    bool
-	ip, country string
-	changed     func(State)
+	mu                 sync.Mutex
+	s                  Settings
+	net                network
+	netKey             string // which VPN the country belongs to
+	ranges, selfRanges string
+	covered            map[string]bool // programs that have a rule
+	working            bool
+	failed             bool // some rule could not be created
+	busy               bool
+	stopping           bool
+	message            string
+	autostart          bool
+	reopened           bool // the VPN program was opened for the current outage
+	update             *Update
+	updateText         string
+	updating           bool
+	ip, country        string
+	changed            func(State)
 }
 
 func settingsFile() string {
@@ -141,11 +145,14 @@ func (e *Engine) rebuild() {
 	old := e.s.Rule
 	e.s.Rule = "AppRoute " + strconv.FormatInt(time.Now().UnixNano(), 36)
 	e.covered, e.failed = map[string]bool{}, false
-	e.ranges = blockedRanges(e.net.vpn)
+	e.ranges, e.selfRanges = e.wanted()
 	if e.s.Enabled {
 		e.save() // the name must be known even if the program stops halfway
 		self, _ := os.Executable()
-		paths := []string{self} // lets leaks() test the rules on this program
+		if addRule(selfRule(e.s.Rule), self, e.selfRanges) != nil { // lets leaks() test the rules on this program
+			e.failed = true
+		}
+		var paths []string
 		for _, s := range e.scopes() {
 			paths = append(paths, s.exe)
 		}
@@ -156,13 +163,15 @@ func (e *Engine) rebuild() {
 	}
 	if old != "" {
 		_ = netsh("delete", "rule", "name="+old)
+		_ = netsh("delete", "rule", "name="+selfRule(old))
 	}
 	e.save()
 }
 
 func (e *Engine) run() {
 	e.mu.Lock()
-	e.net, _ = currentNetwork()
+	n, _ := currentNetwork()
+	e.setNetwork(n)
 	e.rebuild()
 	e.push()
 	e.mu.Unlock()
@@ -177,14 +186,10 @@ func (e *Engine) step(tick int) {
 	defer e.mu.Unlock()
 	before := e.state()
 	if n, err := currentNetwork(); err == nil {
-		e.net = n
+		e.setNetwork(n)
 	}
 	// With the VPN gone its address is gone too, so the old rules already block everything.
-	if ranges := blockedRanges(e.net.vpn); ranges != e.ranges && e.s.Enabled {
-		if netsh("set", "rule", "name="+e.s.Rule, "new", "localip="+ranges) == nil {
-			e.ranges = ranges
-		}
-	}
+	e.applyRanges()
 	scopes, running := e.scopes(), false
 	var fresh []string
 	for _, p := range processes() {
@@ -226,39 +231,83 @@ func (e *Engine) step(tick int) {
 	}
 }
 
-// watchLocation looks when the VPN changes and then once a minute: its server can change without a new adapter.
+// watchLocation looks when the VPN changes and then again and again: its server can change without a new adapter.
 func (e *Engine) watchLocation() {
 	var last string
-	var next time.Time
+	var next, seen time.Time
 	for ; ; time.Sleep(time.Second) {
 		e.mu.Lock()
-		n := e.net
-		now := fmt.Sprint(n.vpnName, n.vpn)
-		if now != last {
-			last, next = now, time.Time{}
-			e.setLocation("", "")
-		}
+		n, key, limited := e.net, e.netKey, len(e.s.Countries) > 0
 		e.mu.Unlock()
+		if key != last {
+			last, next, seen = key, time.Time{}, time.Now()
+		}
+		if soon := time.Now().Add(10 * time.Second); limited && next.After(soon) {
+			next = soon
+		}
 		if n.vpnName == "" || time.Now().Before(next) {
 			continue
 		}
+		asked := time.Now()
 		ip, country := location(n.vpn)
-		next = time.Now().Add(time.Minute)
+		next = time.Now().Add(time.Minute) // sooner when limited, see above
 		if ip == "" {
 			next = time.Now().Add(5 * time.Second)
 		}
 		e.mu.Lock()
-		if fmt.Sprint(e.net.vpnName, e.net.vpn) == last {
+		// One failed answer proves nothing, but after half a minute the country counts as unknown.
+		if e.netKey == key && (ip != "" || time.Since(seen) > 30*time.Second) {
 			e.setLocation(ip, country)
 		}
 		e.mu.Unlock()
+		if ip != "" {
+			seen = asked
+		}
 	}
 }
 
 func (e *Engine) setLocation(ip, country string) {
 	if ip != e.ip || country != e.country {
 		e.ip, e.country = ip, country
+		e.applyRanges()
 		e.changed(e.state())
+	}
+}
+
+// setNetwork forgets the country together with the VPN it belonged to.
+func (e *Engine) setNetwork(n network) {
+	e.net = n
+	if key := fmt.Sprint(n.vpnName, n.vpn); key != e.netKey {
+		e.netKey, e.ip, e.country = key, "", ""
+	}
+}
+
+// countryOK: until the country is known, a limited program stays blocked.
+func (e *Engine) countryOK() bool {
+	return len(e.s.Countries) == 0 || slices.Contains(e.s.Countries, e.country)
+}
+
+// wanted returns what to block for the listed programs and for this one, which must always be able to ask for the country.
+func (e *Engine) wanted() (listed, self string) {
+	self = blockedRanges(e.net.vpn)
+	if e.countryOK() {
+		return self, self
+	}
+	return blockedRanges(nil), self
+}
+
+func selfRule(rule string) string { return rule + " self" }
+
+func (e *Engine) applyRanges() {
+	if !e.s.Enabled {
+		return
+	}
+	listed, self := e.wanted()
+	if listed != e.ranges && netsh("set", "rule", "name="+e.s.Rule, "new", "localip="+listed) == nil {
+		e.ranges = listed
+	}
+	if self != e.selfRanges && netsh("set", "rule", "name="+selfRule(e.s.Rule), "new", "localip="+self) == nil {
+		e.selfRanges = self
 	}
 }
 
@@ -270,7 +319,7 @@ func sameState(a, b State) bool {
 
 func (e *Engine) state() State {
 	return State{Settings: e.s, VPN: e.net.vpnName, Working: e.working && !e.failed, Busy: e.busy, Message: e.message, Autostart: e.autostart,
-		IP: e.ip, Country: e.country,
+		IP: e.ip, Country: e.country, CountryOK: e.countryOK(),
 		Access: keyProblem(e.s.Key, e.s.Revoked, time.Now()), Version: version, Update: e.update, UpdateText: e.updateText, Updating: e.updating}
 }
 
@@ -361,6 +410,15 @@ func (e *Engine) do(cmd, arg string) {
 	case "webviews":
 		e.s.WebViews = arg == "true"
 		e.rebuild()
+	case "countries":
+		e.s.Countries = nil
+		for _, c := range strings.Split(arg, ",") {
+			if len(c) == 2 {
+				e.s.Countries = append(e.s.Countries, c)
+			}
+		}
+		e.save()
+		e.applyRanges()
 	case "checkupdate":
 		go e.checkUpdate()
 	case "update":

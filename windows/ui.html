@@ -31,6 +31,7 @@
   small { display: block; color: var(--soft); font-size: 12.5px; }
   b { font-weight: 600; }
   .list { max-height: 300px; overflow-y: auto; gap: 2px; }
+  .pick { padding: 5px 4px; min-height: 34px; }
   .ip { padding: 3px 4px; margin: -3px -4px; cursor: pointer; font-variant-numeric: tabular-nums; }
   .notes { white-space: pre-line; overflow-wrap: anywhere; max-height: 110px; overflow-y: auto; }
   .help { max-height: 400px; gap: 12px; }
@@ -76,8 +77,7 @@ function ghostNode(mood) { const t = el("template"); t.innerHTML = ghost(mood); 
 
 let ipShown = false, ipTimer;
 function place() {
-  let country = "";
-  try { if (/^[A-Z]{2}$/.test(state.country) && state.country !== "XX") country = new Intl.DisplayNames(["ru"], {type: "region"}).of(state.country); } catch {}
+  const country = countryName(state.country);
   // The last two numbers point at the exact server, so they stay hidden until clicked, and hide again by themselves.
   const ip = ipShown ? state.ip : state.ip.replace(/\.\d+\.\d+$/, ".•••.•••");
   const toggle = () => { clearTimeout(ipTimer); ipShown = !ipShown; if (ipShown) ipTimer = setTimeout(toggle, 10000); render(); };
@@ -90,6 +90,9 @@ function status() {
   const on = state.enabled, listed = state.apps.length > 0;
   if (on && !state.working) return ["scared", "Блокировка не работает", "Брандмауэр Windows выключен или его заменила другая программа."];
   if (on && listed && !state.vpn) return ["scared", "VPN отключён", "Программы из списка остались без сети"];
+  if (on && listed && !state.countryOK) return state.country
+    ? ["scared", "Не та страна", `VPN подключён через страну «${countryName(state.country)}». Программы из списка остались без сети.`]
+    : ["scared", "Проверяю страну", "Пока страна VPN неизвестна, программы из списка остаются без сети."];
   if (on) return ["awake", "Защита включена", "Без VPN программы из списка остаются без сети"];
   return ["asleep", "Защита выключена", "Она включится сама, когда откроется программа из списка"];
 }
@@ -127,7 +130,28 @@ function picker(title, hint, cmd) {
     el("div", {className: "card list"}, ...(state.running || []).map(a => button(a.name, () => choose(a.path), "", {title: a.path}))),
     button("Выбрать файл…", () => { send("pick", cmd); go("home"); }, "cloud")]];
 }
-const back = title => el("div", {className: "row", style: "width:100%"}, button("‹ Назад", () => go("home")), el("b", {textContent: title}));
+const regionNames = new Intl.DisplayNames(["ru"], {type: "region", fallback: "none"});
+const countryName = code => /^[A-Z]{2}$/.test(code) && code !== "XX" && regionNames.of(code) || "";
+// Every current country: old codes such as SU turn into other ones, and the rest are not places.
+const letters = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+const allCountries = letters.flatMap(a => letters.map(b => a + b))
+  .filter(c => countryName(c) && !["EU", "EZ", "UN", "ZZ", "QO", "XA", "XB"].includes(c) && new Intl.Locale("und-" + c).region === c)
+  .sort((a, b) => countryName(a).localeCompare(countryName(b), "ru"));
+let find = "";
+function countriesPage() {
+  const chosen = new Set(state.countries || []), q = find.trim().toLowerCase();
+  const order = [...allCountries].sort((a, b) => (b === state.country) - (a === state.country));
+  const toggle = c => { chosen.has(c) ? chosen.delete(c) : chosen.add(c); send("countries", [...chosen].join(",")); };
+  return ["awake", [back("Разрешённые страны", "settings"),
+    el("p", {textContent: "Если VPN подключён через другую страну, программы из списка остаются без сети. Страна проверяется, пока AppRoute открыт."}),
+    el("input", {type: "text", id: "find", value: find, placeholder: "Найти страну", ariaLabel: "Найти страну", autocomplete: "off", oninput: e => { find = e.target.value; render(); }}),
+    el("div", {className: "card list"}, ...order.filter(c => countryName(c).toLowerCase().includes(q)).map(c => el("label", {className: "row pick"},
+      el("span", {className: "grow"}, countryName(c), c === state.country && el("small", {textContent: "Сейчас VPN здесь"})),
+      el("input", {type: "checkbox", id: "c-" + c, checked: chosen.has(c), onchange: () => toggle(c)})))),
+    chosen.size > 0 && button("Разрешить любую", () => send("countries", ""))]];
+}
+
+const back = (title, to = "home") => el("div", {className: "row", style: "width:100%"}, button("‹ Назад", () => go(to)), el("b", {textContent: title}));
 
 function confirmOff() {
   return ["asleep", [el("h1", {textContent: "Выключить защиту?"}),
@@ -144,6 +168,11 @@ function settings() {
     row("Веб-страницы в программах", "Сайты, открытые внутри программ, тоже идут только через VPN. Если из-за этого не открывается сам VPN, выключи.", state.webViews, "webviews"),
     el("hr"),
     row("Запуск вместе с Windows", "AppRoute откроется сам, когда ты войдёшь в систему.", state.autostart, "autostart"),
+    el("hr"),
+    el("div", {className: "row top"},
+      el("span", {className: "grow"}, el("b", {textContent: "Разрешённые страны"}),
+        el("small", {textContent: (state.countries || []).map(countryName).join(", ") || "Подходит любая страна VPN."})),
+      button("Выбрать", () => { find = ""; go("countries"); }, "link")),
     state.version && el("hr"),
     state.version && el("div", {className: "row top"},
       el("span", {className: "grow"}, el("b", {textContent: "Версия " + state.version}), el("small", {textContent: state.updateText || "Обновления проверяются раз в день."})),
@@ -180,6 +209,7 @@ const helpTexts = [
   ["Что делает защита", "Программы из списка выходят в сеть только через VPN. Если VPN пропал, сеть для них закрывается, даже когда AppRoute не запущен."],
   ["Проверь перед использованием", "Добавь браузер, отключи VPN и открой любой сайт. Он не должен загрузиться. Включи VPN, и сайт откроется."],
   ["Если VPN отключился", "AppRoute может открыть твою VPN-программу, если она выбрана на главном экране. Подключиться в ней нужно самому."],
+  ["Если важна страна", "Выбери её в настройках. В другой стране программы из списка останутся без сети. Пока AppRoute закрыт, страна не проверяется."],
   ["Если выйти из AppRoute", "Блокировка останется. Если программы не выходят в сеть и при включённом VPN, снова открой AppRoute."],
   ["Если выключить защиту", "Программы из списка закроются, чтобы не выйти в сеть с обычным IP. Сначала сохрани в них свою работу."],
   ["Как удалить AppRoute", "Открой настройки Windows, раздел «Приложения», и удали AppRoute там. Блокировка снимется, программы из списка закроются."],
@@ -194,15 +224,16 @@ function render() {
   if (state.setup) view = "setup";
   else if (state.access && !state.apps.length) view = "key";          // nothing works without a key
   else if (view === "key" && !state.access) { view = "home"; draft = ""; }
-  const typing = document.activeElement?.id === "key";
+  const focus = document.activeElement, at = focus?.type === "text" ? focus.selectionStart : null;
   const [mood, nodes] = view === "apps" ? picker("Добавить программу", "Открытые сейчас программы", "add")
     : view === "vpns" ? picker("Твой VPN", "AppRoute откроет эту программу, если VPN пропадёт", "vpn")
-    : view === "settings" ? settings() : view === "setup" ? setupPage() : view === "help" ? help() : view === "key" ? keyPage() : view === "confirm" ? confirmOff() : home();
+    : view === "countries" ? countriesPage() : view === "settings" ? settings() : view === "setup" ? setupPage() : view === "help" ? help() : view === "key" ? keyPage() : view === "confirm" ? confirmOff() : home();
   document.body.className = mood;
   const list = document.querySelector(".list"), scroll = list ? list.scrollTop : 0;
   app.replaceChildren(...nodes.filter(Boolean));
   if (document.querySelector(".list")) document.querySelector(".list").scrollTop = scroll;
-  if (typing) document.getElementById("key")?.focus();
+  const again = focus?.id && document.getElementById(focus.id);
+  if (again) { again.focus({preventScroll: true}); if (at !== null) again.setSelectionRange(at, at); }
   send("size", Math.ceil(document.body.getBoundingClientRect().height));
 }
 // Called by the program. The list of running programs comes only when asked for.

@@ -33,6 +33,7 @@ final class Model: ObservableObject {
             MainActor.assumeIsolated { self?.tick() }
         }
         vpns = Self.listVPNs()
+        blocked = !countries.isEmpty   // until the country is known
         save()
         Task {   // once a day, or every 10 minutes until the check works
             while releases != nil { await checkRevoked(); try? await Task.sleep(nanoseconds: await checkUpdate() ? 86_400_000_000_000 : 600_000_000_000) }
@@ -56,7 +57,9 @@ final class Model: ObservableObject {
 
     var statusText: String {
         switch status {
-        case .on: return vpnMissing ? "VPN отключён" : "Защита включена"
+        case .on:
+            if wrongCountry { return country.isEmpty ? "Проверяю страну" : "Не та страна" }
+            return vpnMissing ? "VPN отключён" : "Защита включена"
         case .off: return enabled ? "Включается…" : "Защита выключена"
         case .locked: return "Сеть закрыта"
         case .nofirewall: return "Блокировка не работает"
@@ -66,6 +69,10 @@ final class Model: ObservableObject {
     var statusDetail: String {
         switch status {
         case .on:
+            if wrongCountry {
+                return country.isEmpty ? "Пока страна VPN неизвестна,\nприложения из списка без сети"
+                    : "VPN подключён через страну «\(Self.countryName(country))». Приложения из списка остались без сети."
+            }
             if vpnMissing { return "Приложения из списка\nостались без сети" }
             return "Без VPN приложения из списка\nостаются без сети"
         case .off:
@@ -192,21 +199,37 @@ final class Model: ObservableObject {
 
     private var locationVPN = ""
     private var nextLocation = Date.distantPast
+    private var lastLocation = Date.distantPast
+    private var ip = ""
+    private var country = ""
+    private var blocked = false
 
-    /// Looks when the VPN changes and then once a minute: its server can change without a reconnect.
+    /// Looks when the VPN changes and then again and again: its server can change without a reconnect.
     private func checkLocation() async {
         let name = activeVPN?.name ?? ""
-        if name != locationVPN { locationVPN = name; location = ""; nextLocation = .distantPast }
+        if name != locationVPN {
+            locationVPN = name; nextLocation = .distantPast; lastLocation = Date()
+            setLocation("", "")
+        }
+        if !countries.isEmpty { nextLocation = min(nextLocation, Date().addingTimeInterval(10)) }
         guard !name.isEmpty, Date() > nextLocation else { return }
         nextLocation = Date().addingTimeInterval(60)
         let found = await Task.detached { Self.findLocation() }.value
         guard name == activeVPN?.name else { return }
-        if found.isEmpty { nextLocation = Date().addingTimeInterval(5) }
-        if location != found { location = found }
+        if found.ip.isEmpty { nextLocation = Date().addingTimeInterval(5) } else { lastLocation = Date() }
+        // One failed answer proves nothing, but after half a minute the country counts as unknown.
+        if !found.ip.isEmpty || Date().timeIntervalSince(lastLocation) > 30 { setLocation(found.ip, found.country) }
+    }
+
+    private func setLocation(_ ip: String, _ country: String) {
+        self.ip = ip; self.country = country
+        let text = ip.isEmpty ? "" : [Self.countryName(country), ip].filter { !$0.isEmpty }.joined(separator: ", ")
+        if location != text { location = text }
+        limitCountry()
     }
 
     /// Asks through the VPN's own interface, so it can never show the normal IP by mistake.
-    nonisolated private static func findLocation() -> String {
+    nonisolated private static func findLocation() -> (ip: String, country: String) {
         let text = run("/bin/sh", ["-c", """
             v=$(netstat -rn -f inet | awk '($1=="default" || $1=="0/1") && $4 ~ /^utun/ && $4 != "utun99" {print $4; exit}')
             [ -n "$v" ] && exec curl -4 -s -m 10 --interface "$v" https://www.cloudflare.com/cdn-cgi/trace
@@ -214,9 +237,37 @@ final class Model: ObservableObject {
         func field(_ name: String) -> String {
             text.split(separator: "\n").first { $0.hasPrefix(name + "=") }.map { String($0.dropFirst(name.count + 1)) } ?? ""
         }
-        let ip = field("ip"), code = field("loc")
-        let country = code == "XX" ? nil : Locale(identifier: "ru_RU").localizedString(forRegionCode: code)
-        return ip.isEmpty ? "" : [country, ip].compactMap { $0 }.joined(separator: ", ")
+        return (field("ip"), field("loc"))
+    }
+
+    // MARK: Countries
+
+    nonisolated static func countryName(_ code: String) -> String {
+        code == "XX" ? "" : Locale(identifier: "ru_RU").localizedString(forRegionCode: code) ?? ""
+    }
+    static let allCountries = Locale.Region.isoRegions.filter { $0.subRegions.isEmpty && $0.identifier.count == 2 }
+        .map(\.identifier).sorted { countryName($0).localizedCompare(countryName($1)) == .orderedAscending }
+
+    var countries: [String] { settings.countries ?? [] }
+    var countryNow: String { country }
+    var canLimitCountries: Bool { Core.canLimitCountries }
+
+    /// Until the country is known, limited apps stay blocked.
+    private var countryOK: Bool { countries.isEmpty || countries.contains(country) }
+    var wrongCountry: Bool { status == .on && activeVPN != nil && !settings.apps.isEmpty && !countryOK }
+
+    func setCountries(_ list: [String]) {
+        settings.countries = list
+        save()
+        limitCountry()
+    }
+
+    private func limitCountry() {
+        guard blocked == countryOK else { return }
+        blocked = !countryOK
+        attempt { try writeRules() }
+        // Open connections went through the wrong country too. Without a VPN the service has already dropped them.
+        if blocked, enabled, activeVPN != nil, canLimitCountries { raiseFlag() }
     }
 
     var activeVPN: VPN? { vpns.first(where: \.connected) }
@@ -242,7 +293,7 @@ final class Model: ObservableObject {
 
     private func writeRules() throws {
         let bundles = vpns.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.bundleID)?.path }
-        try Core.writeRules(settings, vpnBundles: bundles)
+        try Core.writeRules(settings, vpnBundles: bundles, blocked: blocked)
     }
 
     nonisolated static func run(_ tool: String, _ args: [String]) -> String {
