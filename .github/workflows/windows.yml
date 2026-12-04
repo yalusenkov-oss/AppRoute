@@ -15,6 +15,9 @@ jobs:
         with:
           go-version-file: windows/go.mod
           cache-dependency-path: windows/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24   # has a built-in WebSocket client
       - run: cd windows && go vet . && go test .
       - name: Build two versions with a key made only for this test
         run: |
@@ -39,7 +42,12 @@ jobs:
           printf 'mode: rule\nipv6: false\ntun: {enable: true, stack: gvisor, device: TestVPN, auto-route: true, auto-detect-interface: true}\nrules: ["MATCH,DIRECT"]\n' > vpn/config.yaml
       - name: Firewall on
         shell: pwsh
-        run: Set-NetFirewallProfile -All -Enabled True
+        run: |
+          Set-NetFirewallProfile -All -Enabled True
+          # Lets the test press buttons in the program's window. The environment variable may be ignored for administrators.
+          $k = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Force $k | Out-Null
+          Set-ItemProperty $k -Name '*' -Value '--remote-debugging-port=9222 --remote-allow-origins=*'
       - name: Install, protect, update and uninstall for real
         run: node windows/tests/e2e.mjs
       - uses: actions/upload-artifact@v4

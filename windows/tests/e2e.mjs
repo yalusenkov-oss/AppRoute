@@ -70,6 +70,13 @@ async function step(name, f) {
 
 await step("programs have network before the test", () => assert(online(PROBE) && online(CURL), "no network"));
 await step("installer opens", async () => { start(T + "\\AppRoute-1.0.exe"); await title("Установить AppRoute"); await shot("1-installer"); });
+if (failed) {   // nothing below can work, so say why
+  console.log("node " + process.version, "WebSocket:", typeof WebSocket);
+  console.log("targets:", await fetch("http://127.0.0.1:9222/json").then(r => r.text()).catch(e => String(e.cause ?? e)));
+  console.log(ps("Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Select-Object -First 1 -ExpandProperty CommandLine"));
+  for (const t of await targets()) console.log(await cdp(t, "Runtime.evaluate", { expression: "document.title", returnByValue: true }).then(JSON.stringify, String));
+  process.exit(1);
+}
 await step("installs and opens", async () => { await click("Установить"); await title("Введи ключ доступа"); await shot("2-key"); });
 await step("files, shortcut, autostart and app list", () => {
   assert(existsSync(EXE), "no exe"); assert(existsSync(LINK), "no shortcut");
