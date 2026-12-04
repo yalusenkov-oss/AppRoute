@@ -12,6 +12,7 @@ source ./release.conf
 
 echo "$VERSION" > VERSION
 ./build.sh dist
+mac/dmg.sh dist
 windows/build.sh
 cp windows/build/AppRoute.exe windows/build/AppRoute-Windows.zip dist/
 (cd windows && go run ./tools/release sign "$SECRET" "$VERSION" "$NOTES" ../dist/AppRoute.exe ../dist/AppRoute-Mac.zip) > dist/update.json
@@ -19,4 +20,4 @@ cp windows/build/AppRoute.exe windows/build/AppRoute-Windows.zip dist/
 read -r -p "Опубликовать версию $VERSION в github.com/$REPO? Её увидят все. [y/N] " yes || yes=""
 [ "$yes" = y ] || { echo "Не опубликовано. Файлы в папке dist."; exit 0; }
 gh release create "v$VERSION" --repo "$REPO" --title "AppRoute $VERSION" --notes "$NOTES" \
-  dist/update.json dist/AppRoute.exe dist/AppRoute-Windows.zip dist/AppRoute-Mac.zip
+  dist/update.json dist/AppRoute.exe dist/AppRoute-Windows.zip dist/AppRoute-Mac.dmg dist/AppRoute-Mac.zip

@@ -254,6 +254,8 @@ struct SettingsPage: View {
                     Button("Проверить") { Task { await model.checkUpdate() } }.buttonStyle(.borderless)
                 }
             }
+            Divider()
+            Button("Удалить AppRoute…", action: model.uninstall).buttonStyle(.borderless).disabled(model.busy)
         }
     }
 }

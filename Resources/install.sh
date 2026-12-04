@@ -9,7 +9,9 @@ PLIST="/Library/LaunchDaemons/$LABEL.plist"
 launchctl bootout "system/$LABEL" 2>/dev/null || true
 mkdir -p "$BASE"
 chown root:wheel "$BASE"; chmod 755 "$BASE"
-install -o root -g wheel -m 755 "$SRC" "$BASE/mihomo"
+# A plain copy: "install" would also copy the mark of a downloaded file, and macOS may refuse to run the service.
+cat "$SRC" > "$BASE/mihomo.new"; chown root:wheel "$BASE/mihomo.new"; chmod 755 "$BASE/mihomo.new"
+mv -f "$BASE/mihomo.new" "$BASE/mihomo"
 
 # The config is fixed and root-owned. Only the rule lists are read from the user's folder.
 {

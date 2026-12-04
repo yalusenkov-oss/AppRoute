@@ -23,6 +23,17 @@ final class Model: ObservableObject {
     private let file = Core.dataDir.appendingPathComponent("settings.json")
 
     init() {
+        // Opened from the disk image, or from Downloads, where macOS runs a read-only copy.
+        if (try? Bundle.main.bundleURL.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly == true {
+            Task {
+                _ = ask("Сначала перетащи AppRoute в «Программы»", "Потом открой его оттуда.", nil)
+                NSApp.terminate(nil)
+            }
+            return
+        }
+        if releases != nil, !FileManager.default.fileExists(atPath: file.path) {
+            Task { _ = ask("AppRoute живёт в строке меню", "Нажми на призрака справа вверху экрана, чтобы всё настроить.", nil) }
+        }
         if let d = try? Data(contentsOf: file), let s = try? JSONDecoder().decode(Settings.self, from: d) { settings = s }
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] n in
@@ -125,6 +136,14 @@ final class Model: ObservableObject {
         attempt { try Core.write(settings.restDirect == true ? "direct" : "", to: Core.flag); enabled = true; message = "" }
     }
 
+    private func close(_ running: [NSRunningApplication]) async -> Bool {
+        running.forEach { $0.terminate() }
+        for _ in 0..<20 where running.contains(where: { !$0.isTerminated }) { try? await Task.sleep(nanoseconds: 500_000_000) }
+        guard let stuck = running.first(where: { !$0.isTerminated }) else { return true }
+        message = "\(stuck.localizedName ?? "Приложение") не закрылось. Защита остаётся включённой."
+        return false
+    }
+
     /// Without protection the listed apps would use the normal IP, so they are closed first.
     private func disable() {
         let running = NSWorkspace.shared.runningApplications.filter(isListed)
@@ -132,15 +151,12 @@ final class Model: ObservableObject {
             let names = running.compactMap(\.localizedName).joined(separator: ", ")
             guard ask("Выключить защиту?", "Без неё приложения вышли бы с обычным IP, поэтому они закроются: \(names).", "Закрыть и выключить")
             else { return }
-            running.forEach { $0.terminate() }
         }
         busy = true
         Task {
-            for _ in 0..<20 where running.contains(where: { !$0.isTerminated }) { try? await Task.sleep(nanoseconds: 500_000_000) }
+            let closed = await close(running)
             busy = false
-            if let stuck = running.first(where: { !$0.isTerminated }) {
-                message = "\(stuck.localizedName ?? "Приложение") не закрылось. Защита остаётся включённой."; return
-            }
+            guard closed else { return }
             try? FileManager.default.removeItem(at: Core.flag)
             enabled = false
         }
@@ -393,21 +409,49 @@ final class Model: ObservableObject {
     // MARK: Service
 
     func install() {
-        let source = ["/opt/homebrew/opt/mihomo/bin/mihomo", "/usr/local/opt/mihomo/bin/mihomo"]
-            .first { FileManager.default.isExecutableFile(atPath: $0) }
-        guard let source, let script = Bundle.main.path(forResource: "install", ofType: "sh") else {
-            message = "Не найден mihomo. Установи: brew install mihomo"; return
-        }
+        #if arch(arm64)
+        let tunnel = "mihomo-arm64"
+        #else
+        let tunnel = "mihomo-x86_64"
+        #endif
+        guard let source = Bundle.main.path(forResource: tunnel, ofType: nil) else { message = Self.damaged; return }
         busy = true
-        let lines = ["on run argv",
-                     "do shell script \"/bin/bash \" & quoted form of item 1 of argv & \" \" & quoted form of item 2 of argv & \" \" & quoted form of item 3 of argv with administrator privileges",
-                     "end run"]
-        let args = lines.flatMap { ["-e", $0] } + [script, source, Core.dataDir.path]
         Task {
-            let out = await Task.detached { Self.run("/usr/bin/osascript", args) }.value
+            let out = await runAsAdmin("install", [source, Core.dataDir.path])
             busy = false
             installed = Core.installed
             message = installed ? "" : out
+        }
+    }
+
+    private static let damaged = "AppRoute повреждён. Скачай его заново."
+
+    /// Runs a script from the app's resources. macOS asks for the password.
+    private func runAsAdmin(_ script: String, _ args: [String]) async -> String {
+        guard let path = Bundle.main.path(forResource: script, ofType: "sh") else { return Self.damaged }
+        let words = ["/bin/bash", path] + args
+        let command = words.indices.map { "quoted form of item \($0 + 1) of argv" }.joined(separator: " & \" \" & ")
+        let lines = ["on run argv", "do shell script \(command) with administrator privileges", "end run"]
+        return await Task.detached { Self.run("/usr/bin/osascript", lines.flatMap { ["-e", $0] } + words) }.value
+    }
+
+    func uninstall() {
+        let running = NSWorkspace.shared.runningApplications.filter(isListed)
+        let names = running.compactMap(\.localizedName).joined(separator: ", ")
+        guard ask("Удалить AppRoute?", "Защита, список приложений и ключ доступа удалятся с этого Mac."
+            + (names.isEmpty ? "" : " Без защиты приложения вышли бы с обычным IP, поэтому они закроются: \(names)."), "Удалить") else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            guard await close(running) else { return }
+            if FileManager.default.fileExists(atPath: Core.daemonPlist) {
+                let out = await runAsAdmin("uninstall", [])
+                guard !FileManager.default.fileExists(atPath: Core.daemonPlist) else { message = "AppRoute не удалён. \(out)"; return }
+            }
+            try? await SMAppService.mainApp.unregister()
+            try? FileManager.default.removeItem(at: Core.dataDir)
+            try? FileManager.default.trashItem(at: Bundle.main.bundleURL, resultingItemURL: nil)
+            NSApp.terminate(nil)
         }
     }
 
