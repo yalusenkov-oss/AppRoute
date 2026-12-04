@@ -1,6 +1,9 @@
 name: mac
 # Started by hand: minutes on a Mac count tenfold.
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      os: {description: "List of systems", default: '["macos-latest", "macos-15-intel"]'}
 permissions:
   contents: read
 jobs:
@@ -8,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15-intel]
+        os: ${{ fromJSON(inputs.os) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:

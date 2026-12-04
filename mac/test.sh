@@ -4,7 +4,7 @@
 DATA="$HOME/Library/Application Support/AppRoute"; BASE="/Library/Application Support/AppRoute"
 APP=/Applications/AppRoute.app; PROBE=$HOME/probe/probe; SHOTS=$PWD/shots; FAILED=0
 mkdir -p "$SHOTS" "$HOME/probe"; cp /usr/bin/curl "$PROBE"; codesign -f -s - "$PROBE" 2>/dev/null
-online() { "$1" -4 -s -m 6 -o /dev/null https://1.1.1.1/cdn-cgi/trace; }
+online() { "$1" -4 -s -m 4 -o /dev/null https://1.1.1.1/cdn-cgi/trace; }
 blocked() { for _ in 1 2 3; do online "$PROBE" && return 1; done; return 0; }
 until_ok() { local n=$1; shift; for _ in $(seq "$n"); do "$@" && return 0; sleep 1; done; return 1; }
 status_is() { [ "$(cat "$BASE/status" 2>/dev/null)" = "$1" ]; }
@@ -32,31 +32,55 @@ check "protection starts" until_ok 40 status_is on
 check "without VPN the listed program has no network" blocked
 check "others do" until_ok 10 online /usr/bin/curl
 
-# A second tunnel stands in for the VPN. It leaves through the real network card.
+# A second tunnel stands in for the VPN. Like a real one it takes the default route and leaves through the network card.
 PHYS=$(netstat -rn -f inet | awk '$1=="default" && $4 !~ /^utun/ {print $4; exit}')
-mkdir -p "$HOME/vpn"
+GATE=$(netstat -rn -f inet | awk '$1=="default" && $4 !~ /^utun/ {print $2; exit}')
+mkdir -p "$HOME/vpn"; sudo cp "$BASE/mihomo" "$HOME/vpn/tunnel"
 cat > "$HOME/vpn/config.yaml" <<Y
 mode: rule
 ipv6: false
 interface-name: $PHYS
-tun: {enable: true, stack: gvisor, device: utun50, auto-route: false, inet4-address: [198.51.100.1/30]}
+dns: {enable: false, fake-ip-range: 100.99.0.1/16}
+tun: {enable: true, stack: gvisor, device: utun50, auto-route: false}
 rules: ["MATCH,DIRECT"]
 Y
-cp "$BASE/mihomo" "$HOME/vpn/tunnel" 2>/dev/null || sudo cp "$BASE/mihomo" "$HOME/vpn/tunnel"
-sudo "$HOME/vpn/tunnel" -d "$HOME/vpn" > "$HOME/vpn/log" 2>&1 &
-sleep 4; sudo route -q -n add -net 0.0.0.0/1 -interface utun50
-check "with VPN it is online" until_ok 30 online "$PROBE"
+vpn_on() {
+  sudo "$HOME/vpn/tunnel" -d "$HOME/vpn" > "$HOME/vpn/log" 2>&1 &
+  until_ok 10 ifconfig utun50 > /dev/null 2>&1; sleep 1
+  sudo route -q -n delete default > /dev/null; sudo route -q -n add default -interface utun50 > /dev/null
+  sudo route -q -n add -ifscope "$PHYS" default "$GATE" > /dev/null
+}
+vpn_off() {   # returns once the tunnel is really gone, so any connection after that is a leak
+  sudo pkill -9 -f "^$HOME/vpn/tunnel"; while pgrep -f "^$HOME/vpn/tunnel" > /dev/null; do :; done
+}
+leaks() { # quick attempts for 8 seconds, prints when one got through
+  local end=$((SECONDS + 8)) start n=0; start=$(perl -MTime::HiRes=time -e 'print time')
+  while [ $SECONDS -lt $end ]; do
+    if "$PROBE" -4 -s -m 1 -o /dev/null https://1.1.1.1/cdn-cgi/trace; then
+      n=$((n + 1)); [ $n -le 5 ] && perl -MTime::HiRes=time -e "printf \"      LEAK %.2f s after the VPN ended\n\", time - $start"
+    fi
+  done
+  [ $n = 0 ]
+}
+vpn_on
+check "with VPN it is online" until_ok 12 online "$PROBE"
 rule block "^$PROBE\$"; sleep 3
 check "wrong country cuts the network" blocked
 check "others still have it" online /usr/bin/curl
 rule block '^/nonexistent$'
-check "right country opens it again" until_ok 10 online "$PROBE"
-sudo pkill -f "$HOME/vpn/tunnel"; sleep 1
-check "VPN drops: no network" blocked
+check "right country opens it again" until_ok 8 online "$PROBE"
+[ $FAILED = 0 ] || { netstat -rn -f inet | head -24; ifconfig utun50; sudo tail -15 "$BASE/work/core.log"; tail -5 "$HOME/vpn/log"; }
+for i in 1 2 3; do
+  vpn_off; check "VPN drops ($i): no network at all" leaks
+  # macOS puts the normal default route back when a real VPN ends
+  sudo route -q -n delete -ifscope "$PHYS" default > /dev/null; sudo route -q -n add default "$GATE" > /dev/null
+  check "VPN drops ($i): still none after the route returns" leaks
+  [ $i = 3 ] || { vpn_on; check "VPN returns ($i): online" until_ok 12 online "$PROBE"; }
+done
 
 check "uninstalls" sudo bash "$APP/Contents/Resources/uninstall.sh"
 check "nothing is left" bash -c "! test -e '$BASE' && ! test -e /Library/LaunchDaemons/local.approute.daemon.plist && ! pgrep -f '$BASE'"
 check "network is back" until_ok 15 online "$PROBE"
 if [ $FAILED = 0 ]; then echo "all passed"; else
-  echo "$FAILED failed"; tail -20 "$HOME/vpn/log"; netstat -rn -f inet | head -30; exit 1
+  echo "$FAILED failed"; exit 1
 fi
