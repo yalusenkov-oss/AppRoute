@@ -352,13 +352,18 @@ final class Model: ObservableObject {
     // MARK: Access key
 
     /// Without a key nothing new can be protected, but existing protection never switches off by itself.
-    var accessProblem: String? { Access.problem(settings.key, revoked: settings.revoked ?? [], publicKey: updateKey) }
+    var accessProblem: String? { Access.problem(settings.key, revoked: settings.revoked ?? [], activated: settings.activated ?? [:], publicKey: updateKey) }
 
     func pasteKey() {
         let key = (NSPasteboard.general.string(forType: .string) ?? "").filter { !$0.isWhitespace }
         if key.isEmpty { message = "Сначала скопируй ключ."; return }
-        message = Access.problem(key, revoked: settings.revoked ?? [], publicKey: updateKey) ?? ""
-        if message.isEmpty { settings.key = key; save(); Task { await checkRevoked() } }
+        message = Access.problem(key, revoked: settings.revoked ?? [], activated: settings.activated ?? [:], publicKey: updateKey) ?? ""
+        guard message.isEmpty else { return }
+        settings.key = key
+        // Entering a key again does not restart its term.
+        settings.activated = [Access.id(key): Access.today()].merging(settings.activated ?? [:]) { $1 }
+        save()
+        Task { await checkRevoked() }
     }
 
     private func checkRevoked() async {

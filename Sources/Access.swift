@@ -3,19 +3,32 @@ import Foundation
 
 /// Access keys signed by the author, checked without a server. The same rules are in windows/access.go.
 enum Access {
-    /// Returns nil for a valid key.
-    static func problem(_ key: String?, revoked: [String], publicKey: String, now: Date = Date()) -> String? {
-        let key = (key ?? "").filter { !$0.isWhitespace }   // messengers may break a long line
-        if key.isEmpty { return "Нужен ключ доступа." }
+    static func today(_ now: Date = Date()) -> Int { Int(now.timeIntervalSince1970) / 86400 }
+
+    private static func decode(_ key: String) -> Data? {
         var text = (key.hasPrefix("AR-") ? String(key.dropFirst(3)) : key)
             .replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
         while text.count % 4 != 0 { text += "=" }
-        guard let data = Data(base64Encoded: text), data.count == 72,
+        return Data(base64Encoded: text)
+    }
+
+    static func id(_ key: String) -> String { (decode(key) ?? Data()).prefix(4).map { String(format: "%02x", $0) }.joined() }
+
+    /// Returns nil for a valid key. `activated` has the day each key was first used here, by id.
+    static func problem(_ key: String?, revoked: [String], activated: [String: Int], publicKey: String, now: Date = Date()) -> String? {
+        let key = (key ?? "").filter { !$0.isWhitespace }   // messengers may break a long line
+        if key.isEmpty { return "Нужен ключ доступа." }
+        guard let data = decode(key), data.count == 72,
               signed(Data("AppRoute key\n".utf8) + data.prefix(8), data.suffix(64), by: publicKey)
         else { return "Ключ не подходит. Проверь, что он скопирован целиком." }
-        if revoked.contains(data.prefix(4).map { String(format: "%02x", $0) }.joined()) { return "Этот ключ отозван." }
-        let day = data[4..<8].reduce(0) { $0 << 8 | Int($1) }
-        return day != 0 && Int(now.timeIntervalSince1970) / 86400 > day ? "Срок ключа закончился." : nil
+        if revoked.contains(id(key)) { return "Этот ключ отозван." }
+        var last = data[4..<8].reduce(0) { $0 << 8 | Int($1) }
+        if last == 0 { return nil }
+        if last < 10000 {   // days from activation, otherwise the last day itself
+            guard let start = activated[id(key)] else { return nil }
+            last += start
+        }
+        return today(now) > last ? "Срок ключа закончился." : nil
     }
 
     /// The signed list of revoked keys. There is none until a key is revoked.

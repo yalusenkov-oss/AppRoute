@@ -12,7 +12,10 @@ import (
 	"time"
 )
 
-// A key is AR- and base64 of: 4 bytes of id, the last valid day since 1970 (0 for no end), the signature.
+// A key is AR- and base64 of: 4 bytes of id, 4 bytes of term, the signature. The term is 0 for no end, below termDays
+// the number of days from activation, otherwise the last valid day since 1970 (keys issued before version 1.4).
+const termDays = 10000
+
 const keyPrefix, keyLabel, revokedLabel = "AR-", "AppRoute key\n", "AppRoute revoked\n"
 
 func signedBy(public string, message, signature []byte) bool {
@@ -20,8 +23,16 @@ func signedBy(public string, message, signature []byte) bool {
 	return err == nil && len(key) == ed25519.PublicKeySize && ed25519.Verify(key, message, signature)
 }
 
-// keyProblem returns an empty text for a valid key.
-func keyProblem(key string, revoked []string, now time.Time) string {
+func today(now time.Time) int64 { return now.Unix() / 86400 }
+
+// keyID returns the id of a valid key.
+func keyID(key string) string {
+	data, _ := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(strings.Join(strings.Fields(key), ""), keyPrefix))
+	return hex.EncodeToString(data[:min(4, len(data))])
+}
+
+// keyProblem returns an empty text for a valid key. activated has the day each key was first used here, by id.
+func keyProblem(key string, revoked []string, activated map[string]int64, now time.Time) string {
 	key = strings.Join(strings.Fields(key), "") // messengers may break a long line
 	if key == "" {
 		return "Нужен ключ доступа."
@@ -33,7 +44,18 @@ func keyProblem(key string, revoked []string, now time.Time) string {
 	if slices.Contains(revoked, hex.EncodeToString(data[:4])) {
 		return "Этот ключ отозван."
 	}
-	if day := int64(binary.BigEndian.Uint32(data[4:])); day != 0 && now.Unix()/86400 > day {
+	last := int64(binary.BigEndian.Uint32(data[4:]))
+	if last == 0 {
+		return ""
+	}
+	if last < termDays {
+		start, ok := activated[keyID(key)]
+		if !ok {
+			return ""
+		}
+		last += start
+	}
+	if today(now) > last {
 		return "Срок ключа закончился."
 	}
 	return ""

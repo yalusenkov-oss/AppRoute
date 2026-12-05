@@ -1,7 +1,7 @@
 // Signs releases. Used by release.sh:
 //
 //	release key <key file>                                     creates the key if needed and prints its public half
-//	release issue <key file> <days>                            prints the id and a new access key, 0 days for no end
+//	release issue <key file> <days>                            prints the id and a new access key for so many days from activation, 0 for no end
 //	release revoke <key file> <ids...>                         prints the signed list of revoked keys
 //	release sign <key file> <version> <notes> <exe> <mac zip>  prints the signed list of files
 package main
@@ -20,7 +20,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 )
 
 func main() {
@@ -43,9 +42,10 @@ func main() {
 		check(err)
 		data := make([]byte, 8)
 		rand.Read(data[:4])
-		if days > 0 {
-			binary.BigEndian.PutUint32(data[4:], uint32(time.Now().Unix()/86400+int64(days)))
+		if days < 0 || days >= 10000 { // more would be read as a date, see access.go
+			log.Fatal("the term must be below 10000 days")
 		}
+		binary.BigEndian.PutUint32(data[4:], uint32(days))
 		id := hex.EncodeToString(data[:4])
 		data = append(data, ed25519.Sign(private(a[2]), append([]byte("AppRoute key\n"), data...))...)
 		fmt.Println(id, "AR-"+base64.RawURLEncoding.EncodeToString(data))

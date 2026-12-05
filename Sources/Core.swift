@@ -13,6 +13,7 @@ struct Settings: Codable {
     var vpn: String?       // which VPN to connect when none is
     var key: String?       // access key
     var revoked: [String]?
+    var activated: [String: Int]?  // the day each key was first used here, by id
     var countries: [String]?  // where the VPN may come out, nil or empty for anywhere
     var restDirect: Bool?  // unlisted apps skip the VPN
 }

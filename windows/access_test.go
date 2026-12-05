@@ -1,6 +1,9 @@
 package main
 
 import (
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/binary"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,6 +28,15 @@ func TestAccessKeys(t *testing.T) {
 	updateKey = run("key", secret)
 	forever, week := strings.Fields(run("issue", secret, "0")), strings.Fields(run("issue", secret, "7"))
 	now := time.Now()
+	used := map[string]int64{week[0]: today(now)}
+	old := "AR-" // a key with a fixed last day, as issued before version 1.4
+	{
+		data := binary.BigEndian.AppendUint32([]byte{1, 2, 3, 4}, uint32(today(now)+7))
+		seed, _ := os.ReadFile(secret)
+		raw, _ := base64.StdEncoding.DecodeString(string(seed))
+		data = append(data, ed25519.Sign(ed25519.NewKeyFromSeed(raw), append([]byte(keyLabel), data...))...)
+		old += base64.RawURLEncoding.EncodeToString(data)
+	}
 	for name, c := range map[string]struct {
 		key     string
 		revoked []string
@@ -35,14 +47,19 @@ func TestAccessKeys(t *testing.T) {
 		"broken lines": {" " + forever[1][:40] + "\n" + forever[1][40:] + " ", nil, now, true},
 		"in time":      {week[1], nil, now.AddDate(0, 0, 7), true},
 		"expired":      {week[1], nil, now.AddDate(0, 0, 8), false},
+		"old in time":  {old, nil, now.AddDate(0, 0, 7), true},
+		"old expired":  {old, nil, now.AddDate(0, 0, 8), false},
 		"revoked":      {forever[1], []string{forever[0]}, now, false},
 		"changed":      {"AR-B" + forever[1][4:], nil, now, forever[1][3] == 'B'},
 		"empty":        {"", nil, now, false},
 		"short":        {"AR-abc", nil, now, false},
 	} {
-		if got := keyProblem(c.key, c.revoked, c.now); (got == "") != c.ok {
+		if got := keyProblem(c.key, c.revoked, used, c.now); (got == "") != c.ok {
 			t.Errorf("%s: %q", name, got)
 		}
+	}
+	if got := keyProblem(week[1], nil, nil, now.AddDate(1, 0, 0)); got != "" {
+		t.Error("the term started before activation:", got)
 	}
 	list := run("revoke", secret, forever[0], week[0])
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(list)) }))
