@@ -47,7 +47,7 @@ final class Model: ObservableObject {
         blocked = !countries.isEmpty   // until the country is known
         save()
         Task {   // once a day, or every 10 minutes until the check works
-            while releases != nil { await checkRevoked(); try? await Task.sleep(nanoseconds: await checkUpdate() ? 86_400_000_000_000 : 600_000_000_000) }
+            while releases != nil { await syncKey(); try? await Task.sleep(nanoseconds: await checkUpdate() ? 86_400_000_000_000 : 600_000_000_000) }
         }
     }
 
@@ -363,11 +363,17 @@ final class Model: ObservableObject {
         // Entering a key again does not restart its term.
         settings.activated = [Access.id(key): Access.today()].merging(settings.activated ?? [:]) { $1 }
         save()
-        Task { await checkRevoked() }
+        Task { await syncKey() }
     }
 
-    private func checkRevoked() async {
+    /// Counts a new key once and gets the list of revoked keys.
+    private func syncKey() async {
         guard let releases else { return }
+        if accessProblem == nil, let id = settings.key.map(Access.id), !(settings.counted ?? []).contains(id),
+           await Access.count(id, releases: releases) {
+            settings.counted = (settings.counted ?? []) + [id]
+            save()
+        }
         let list = await Access.revoked(releases: releases, publicKey: updateKey)
         if !list.isEmpty, list != settings.revoked { settings.revoked = list; save() }
     }

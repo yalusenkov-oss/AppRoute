@@ -31,6 +31,13 @@ enum Access {
         return today(now) > last ? "Срок ключа закончился." : nil
     }
 
+    /// Downloads a small file named after the key. GitHub counts the downloads, and that is how many people used the key.
+    static func count(_ id: String, releases: URL) async -> Bool {
+        let request = URLRequest(url: releases.appendingPathComponent("download/keys/\(id).txt"), cachePolicy: .reloadIgnoringLocalCacheData)
+        guard let (_, response) = try? await URLSession.shared.data(for: request) else { return false }
+        return (response as? HTTPURLResponse)?.statusCode == 200
+    }
+
     /// The signed list of revoked keys. There is none until a key is revoked.
     static func revoked(releases: URL, publicKey: String) async -> [String] {
         let url = releases.deletingLastPathComponent().appendingPathComponent("raw/HEAD/revoked.txt")

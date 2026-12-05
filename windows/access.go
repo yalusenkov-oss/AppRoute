@@ -61,6 +61,12 @@ func keyProblem(key string, revoked []string, activated map[string]int64, now ti
 	return ""
 }
 
+// countKey downloads a small file named after the key. GitHub counts the downloads, and that is how many people used the key.
+func countKey(id string) bool {
+	_, err := fetch(updates+"/download/keys/"+id+".txt", 1<<10, 30*time.Second)
+	return err == nil
+}
+
 // findRevoked downloads the signed list of revoked keys. There is none until a key is revoked.
 func findRevoked() []string {
 	data, err := fetch(strings.TrimSuffix(updates, "/releases")+"/raw/HEAD/revoked.txt", 1<<20, 30*time.Second)

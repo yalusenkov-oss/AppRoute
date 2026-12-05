@@ -30,6 +30,12 @@ case "${1:-}" in
     [[ "$DAYS" =~ ^[0-9]{1,4}$ ]] || { echo "Срок указывают числом дней, например: ./key.sh \"Имя\" 30"; exit 1; }
     read -r ID KEY <<< "$(tool issue "$DIR/key" "$DAYS")"
     [ "$DAYS" = 0 ] && UNTIL="без срока" || UNTIL="дней с активации: $DAYS"
+    # AppRoute downloads this file once, and the panel shows the number of downloads.
+    echo AppRoute > "${TMPDIR:-/tmp}/$ID.txt"
+    gh release view keys --repo "$REPO" >/dev/null 2>&1 || gh release create keys --repo "$REPO" --prerelease --title "Счётчики ключей" \
+      --notes "Служебные файлы: по ним видно, сколько раз использовали ключ. Скачивать их не нужно." >/dev/null
+    gh release upload keys "${TMPDIR:-/tmp}/$ID.txt" --repo "$REPO" >/dev/null || echo "Счётчик для ключа не создан, но сам ключ работает."
+    rm -f "${TMPDIR:-/tmp}/$ID.txt"
     printf '%s\t%s\t%s\n' "$ID" "${1//	/ }" "$UNTIL" >> "$LIST"
     printf %s "$KEY" | pbcopy
     printf 'Ключ для «%s», %s. Он уже скопирован:\n\n%s\n' "$1" "$UNTIL" "$KEY" ;;

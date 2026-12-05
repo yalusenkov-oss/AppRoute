@@ -86,6 +86,7 @@ await step("files, shortcut, autostart and app list", () => {
 const enterKey = key => js(`(() => { const k = document.getElementById("key"); k.value = ${JSON.stringify(key)}; k.dispatchEvent(new Event("input")); })()`).then(() => click("Продолжить"));
 await step("wrong key refused", async () => { await enterKey("AR-wrong"); await until("error text", () => js("document.querySelector('.error')?.textContent")); });
 await step("right key accepted", async () => { await enterKey(readFileSync(T + "\\access", "utf8").trim()); await title("Защита выключена"); });
+await step("key counted", async () => { await until("counted", async () => (await state("counted"))?.length === 1); });
 await step("without VPN the listed program has no network, others do", async () => {
   await js(`send("add", ${JSON.stringify(PROBE)})`); await until("listed", async () => (await state("apps"))?.length === 1);
   await click("Включить защиту"); await title("VPN отключён");

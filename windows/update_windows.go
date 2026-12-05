@@ -14,7 +14,7 @@ import (
 // watchUpdates looks once a day. The firewall lets this program out only through the VPN, so it retries until that works.
 func (e *Engine) watchUpdates() {
 	for updates != "" {
-		e.checkRevoked()
+		e.syncKey()
 		if e.checkUpdate() {
 			time.Sleep(24 * time.Hour)
 		} else {
@@ -23,7 +23,19 @@ func (e *Engine) watchUpdates() {
 	}
 }
 
-func (e *Engine) checkRevoked() {
+// syncKey counts a new key once and gets the list of revoked keys.
+func (e *Engine) syncKey() {
+	e.mu.Lock()
+	id, valid := keyID(e.s.Key), keyProblem(e.s.Key, e.s.Revoked, e.s.Activated, time.Now()) == ""
+	count := valid && !slices.Contains(e.s.Counted, id)
+	e.mu.Unlock()
+	if count && countKey(id) {
+		e.mu.Lock()
+		e.s.Counted = append(slices.Clone(e.s.Counted), id)
+		e.save()
+		e.changed(e.state())
+		e.mu.Unlock()
+	}
 	list := findRevoked()
 	e.mu.Lock()
 	defer e.mu.Unlock()

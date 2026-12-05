@@ -14,6 +14,7 @@ struct Settings: Codable {
     var key: String?       // access key
     var revoked: [String]?
     var activated: [String: Int]?  // the day each key was first used here, by id
+    var counted: [String]?         // keys already counted, by id
     var countries: [String]?  // where the VPN may come out, nil or empty for anywhere
     var restDirect: Bool?  // unlisted apps skip the VPN
 }

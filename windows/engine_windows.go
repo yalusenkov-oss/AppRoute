@@ -33,6 +33,7 @@ type Settings struct {
 	Key       string           `json:"key"`
 	Revoked   []string         `json:"revoked"`
 	Activated map[string]int64 `json:"activated"` // the day each key was first used here, by id
+	Counted   []string         `json:"counted"`   // keys already counted, by id
 	Countries []string         `json:"countries"` // where the VPN may come out, empty for anywhere
 	Rule      string           `json:"rule"`      // name of the current firewall rules
 }
@@ -395,7 +396,7 @@ func (e *Engine) do(cmd, arg string) {
 			maps.Copy(activated, e.s.Activated) // entering a key again does not restart its term
 			e.s.Activated = activated
 			e.save()
-			go e.checkRevoked()
+			go e.syncKey()
 		}
 	case "enable":
 		e.s.Enabled = true
