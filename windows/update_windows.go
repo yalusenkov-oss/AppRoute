@@ -14,11 +14,35 @@ import (
 // watchUpdates looks once a day. The firewall lets this program out only through the VPN, so it retries until that works.
 func (e *Engine) watchUpdates() {
 	for updates != "" {
+		e.report()
 		if e.checkUpdate() {
 			time.Sleep(24 * time.Hour)
 		} else {
 			time.Sleep(10 * time.Minute)
 		}
+	}
+}
+
+// report downloads a small file from the releases page, and GitHub counts the downloads:
+// "installed" once per installation, "active" at most once a day. Nothing about the person is sent.
+func (e *Engine) report() {
+	count := func(name string) bool {
+		_, err := fetch(updates+"/download/stats/"+name+".txt", 1<<10, 30*time.Second)
+		return err == nil
+	}
+	e.mu.Lock()
+	installed, day, today := e.s.InstallCounted, e.s.ActiveDay, time.Now().Unix()/86400
+	e.mu.Unlock()
+	installed = installed || count("installed")
+	if day != today && count("active") {
+		day = today
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if installed != e.s.InstallCounted || day != e.s.ActiveDay {
+		e.s.InstallCounted, e.s.ActiveDay = installed, day
+		e.save()
+		e.changed(e.state())
 	}
 }
 

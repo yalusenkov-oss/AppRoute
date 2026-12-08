@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shows downloads, refreshed every minute:  ./panel.py   (Ctrl+C closes it)"""
+"""Shows installs, daily users and downloads, refreshed every minute:  ./panel.py   (Ctrl+C closes it)"""
 import json, pathlib, re, subprocess, sys, time
 
 here = pathlib.Path(__file__).resolve().parent
@@ -10,9 +10,9 @@ live = sys.stdout.isatty()
 def color(code, text): return f"\033[{code}m{text}\033[0m" if live else text
 def title(text): return "\n" + color("1;36", text)
 
-def history(total):
+def history(name, total):
     """GitHub has only totals, so earlier ones are kept here. Returns the total about a day ago and its time."""
-    path, now = private / "stats.tsv", time.time()
+    path, now = private / f"{name}.tsv", time.time()
     old = [tuple(map(int, l.split("\t"))) for l in path.read_text().splitlines()] if path.exists() else []
     if not old or now - old[-1][0] >= 3600:
         old.append((int(now), total))
@@ -22,20 +22,28 @@ def history(total):
 def downloads():
     out = subprocess.run(["gh", "api", f"repos/{repo}/releases?per_page=100"], capture_output=True, text=True, timeout=30)
     if out.returncode: raise RuntimeError(out.stderr.strip() or "GitHub не ответил")
-    rows, sums = [], [0, 0, 0]
+    rows, sums, stats = [], [0, 0], {}
     for release in json.loads(out.stdout):
         count = {a["name"]: a["download_count"] for a in release["assets"]}
+        if release["tag_name"] == "stats":
+            stats = count
+            continue
         row = [sum(n for name, n in count.items() if "Mac" in name),
-               sum(n for name, n in count.items() if "Windows" in name or name.endswith(".exe")), count.get("update.json", 0)]
+               sum(n for name, n in count.items() if "Windows" in name or name.endswith(".exe"))]
         sums = [a + b for a, b in zip(sums, row)]
         rows.append((release["tag_name"].lstrip("v"), row))
+    installed, active = stats.get("installed.txt", 0), stats.get("active.txt", 0)
+    since, before = history("active", active)
+    _, installed_before = history("installed", installed)
+    when = time.strftime("%d.%m %H:%M", time.localtime(since))
     line = lambda name, r: f"  {name:8}{r[0]:>6}{r[1]:>10}"
-    since, before = history(sums[2])
-    return [title("Скачивания, вместе с обновлениями"), color(2, f"  {'Версия':8}{'Mac':>6}{'Windows':>10}"),
-            *(line(*r) for r in rows[:8]), color(1, line("Всего", sums)),
-            title("Активность"),
-            f"  AppRoute искал обновления {sums[2]} раз, из них {sums[2] - before} с {time.strftime('%d.%m %H:%M', time.localtime(since))}",
-            color(2, "  Каждая программа делает это при запуске и раз в сутки.")]
+    return [title("Пользователи"),
+            f"  Установок всего       {color(1, installed)}   (+{installed - installed_before} с {when})",
+            (f"  Пользовались за сутки {color(1, active - before)}" if 20 * 3600 <= time.time() - since <= 30 * 3600 else
+             f"  Отметок с {when}  {color(1, active - before)}   (за сутки станет видно, когда панель проработает день)"),
+            color(2, "  Каждая копия AppRoute отмечается раз в сутки, пока запущена. Числа примерные."),
+            title("Скачивания, вместе с обновлениями"), color(2, f"  {'Версия':8}{'Mac':>6}{'Windows':>10}"),
+            *(line(*r) for r in rows[:8]), color(1, line("Всего", sums))]
 
 last = []
 try:

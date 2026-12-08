@@ -31,6 +31,9 @@ type Settings struct {
 	VPNApp    *App     `json:"vpnApp"`
 	Countries []string `json:"countries"` // where the VPN may come out, empty for anywhere
 	Rule      string   `json:"rule"`      // name of the current firewall rules
+	// Anonymous counts, see report.
+	InstallCounted bool  `json:"installCounted"`
+	ActiveDay      int64 `json:"activeDay"` // the last day this computer was counted as using AppRoute, since 1970
 }
 
 // State is what the window shows.

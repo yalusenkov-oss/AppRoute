@@ -30,6 +30,7 @@ jobs:
           cp /c/t/AppRoute-1.1.exe /c/t/site/download/v1.1/AppRoute.exe
           echo none > /c/t/mac.zip
           go run ./tools/release sign /c/t/key 1.1 "Проверка" /c/t/site/download/v1.1/AppRoute.exe /c/t/mac.zip > /c/t/site/latest/download/update.json
+          mkdir -p /c/t/site/download/stats && echo AppRoute | tee /c/t/site/download/stats/installed.txt > /c/t/site/download/stats/active.txt
           cp /c/Windows/System32/curl.exe /c/probe/probe.exe
       - name: Get a tunnel that stands in for the VPN
         env:

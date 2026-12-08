@@ -78,6 +78,9 @@ if (failed) {   // nothing below can work, so say why
   process.exit(1);
 }
 await step("installs and opens", async () => { await click("Установить"); await title("Защита выключена"); await shot("2-home"); });
+await step("counted once as installed and as active today", async () => {
+  await until("counted", async () => await state("installCounted") === true && await state("activeDay") === Math.floor(Date.now() / 86400000));
+});
 await step("files, shortcut, autostart and app list", () => {
   assert(existsSync(EXE), "no exe"); assert(existsSync(LINK), "no shortcut");
   assert(ps("(Get-ScheduledTask AppRoute).Principal.RunLevel") === "Highest", "no task");

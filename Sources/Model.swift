@@ -47,7 +47,7 @@ final class Model: ObservableObject {
         blocked = !countries.isEmpty   // until the country is known
         save()
         Task {   // once a day, or every 10 minutes until the check works
-            while releases != nil { try? await Task.sleep(nanoseconds: await checkUpdate() ? 86_400_000_000_000 : 600_000_000_000) }
+            while releases != nil { await report(); try? await Task.sleep(nanoseconds: await checkUpdate() ? 86_400_000_000_000 : 600_000_000_000) }
         }
     }
 
@@ -349,6 +349,13 @@ final class Model: ObservableObject {
     }
 
     // MARK: Updates
+
+    private func report() async {
+        guard let releases else { return }
+        if settings.installCounted != true, await Stats.count("installed", releases: releases) { settings.installCounted = true; save() }
+        let today = Int(Date().timeIntervalSince1970) / 86400
+        if settings.activeDay != today, await Stats.count("active", releases: releases) { settings.activeDay = today; save() }
+    }
 
     /// Both come from build.sh. Without an address the app never looks for updates.
     private var releases: URL? { (Bundle.main.infoDictionary?["AppRouteReleases"] as? String).flatMap(URL.init(string:)) }

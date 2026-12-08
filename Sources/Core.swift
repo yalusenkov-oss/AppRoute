@@ -13,6 +13,8 @@ struct Settings: Codable {
     var vpn: String?       // which VPN to connect when none is
     var countries: [String]?  // where the VPN may come out, nil or empty for anywhere
     var restDirect: Bool?  // unlisted apps skip the VPN
+    var installCounted: Bool?  // see Stats
+    var activeDay: Int?        // the last day this Mac was counted as using AppRoute, since 1970
 }
 
 /// Files shared with the system service (see Resources/install.sh).
