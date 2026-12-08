@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Draws brand/approute.png (3840x2160) around the program's real window. Needs Google Chrome.
-make.py gift "30 дней с момента активации" draws brand/gift.png for giving away access keys."""
+make.py gift "30 дней с момента активации" draws brand/gift.png for giving away access keys.
+make.py story "Ключ на 5 устройств" "30 дней с момента активации" draws brand/story.png (2160x3840)."""
 import json, math, os, pathlib, subprocess, sys, tempfile, time
 
-gift = sys.argv[2] if sys.argv[1:2] == ["gift"] else ""
+mode = sys.argv[1] if len(sys.argv) > 1 else "approute"
+gift = sys.argv[2] if mode != "approute" else ""
+width, height = (1080, 1920) if mode == "story" else (1920, 1080)
 here = pathlib.Path(__file__).resolve().parent
 tmp = pathlib.Path(tempfile.mkdtemp())
 
@@ -44,13 +47,19 @@ key = f"""<g style="filter:drop-shadow(0 2px 2.500px rgba(38,66,104,.42))"><g tr
 <g fill="#16263f" transform="translate(-.3 1.200)">{metal}</g><g fill="url(#k)">{metal}</g>
 <path d="M14 -1.500H52" stroke="#a9c8ea" stroke-width=".7" stroke-linecap="round" opacity=".75"/></g></g>
 <g fill="url(#h)" style="filter:drop-shadow(0 1px 1.200px rgba(38,66,104,.45))"><ellipse cx="70" cy="61.300" rx="5" ry="6.200" transform="rotate(-14 70 61.300)"/><ellipse cx="57.500" cy="64.500" rx="5" ry="6.200" transform="rotate(-14 57.500 64.500)"/></g>""" if gift else ""
-copy = (f"<h1>Ключ<br>в подарок</h1><p>{gift}.<br>Для Mac и Windows.</p>" if gift else
-        "<h1>Нет VPN,<br>нет сети</h1><p>Выбранные программы выходят в интернет только через VPN.</p>")
+copy = (f"<h1>Ключ<br>в подарок</h1><p>{gift}.<br>Для Mac и Windows.</p>" if mode == "gift" else
+        "<h1>Нет VPN,<br>нет сети</h1><p>Выбранные программы выходят в&nbsp;интернет только через VPN.</p>")
+
+offer = f'<div class="offer"><b>{gift}</b><br>{sys.argv[3]}.<br>Для Mac и Windows.</div>' if mode == "story" else ""
+# Phones cover about 250 px at the top of a story and 340 px at the bottom.
+story = """body{width:1080px;height:1920px} .copy{left:84px;top:250px;width:912px} .name{font-size:44px;margin-bottom:20px} h1{font-size:164px}
+ p{font-size:40px;width:760px;margin-top:28px} .ghost{left:205px;top:775px;width:640px;height:640px}
+ .offer{position:absolute;left:84px;top:1408px;font-size:37px;line-height:1.32;font-weight:500} .offer b{font-size:80px;line-height:1.15;letter-spacing:-.03em;font-weight:700}""" if mode == "story" else ""
 
 (tmp / "all.html").write_text(f"""<!doctype html><meta charset="utf-8"><style>
 *{{box-sizing:border-box}} body{{margin:0;width:1920px;height:1080px;overflow:hidden;position:relative;color:#1d2b42;
  font-family:"Avenir Next",sans-serif;background:linear-gradient(165deg,#7fa9d8 0%,#a9c8e8 42%,#dbe8f5 78%,#eef4fa 100%)}}
-.back{{position:absolute;inset:0}} .ghost{{position:absolute;left:735px;top:120px;width:900px;height:900px;overflow:visible;filter:drop-shadow(0 50px 60px rgba(45,84,132,.38))}}
+.back{{position:absolute;inset:0;width:100%;height:100%}} .ghost{{position:absolute;left:735px;top:120px;width:900px;height:900px;overflow:visible;filter:drop-shadow(0 50px 60px rgba(45,84,132,.38))}}
 .copy{{position:absolute;left:112px;top:300px;width:620px}} .name{{font-size:38px;font-weight:600;margin:0 0 26px}}
 h1{{font-size:118px;line-height:.98;letter-spacing:-.035em;font-weight:700;margin:0}} p{{font-size:31px;line-height:1.36;font-weight:500;margin:34px 0 0;width:500px}}
 .win{{position:absolute;right:64px;bottom:96px;width:459px;height:HEIGHTpx;border-radius:16px;overflow:hidden;border:1px solid rgba(255,255,255,.75);
@@ -59,9 +68,9 @@ iframe{{border:0;width:340px;height:700px;transform:scale(1.35);transform-origin
 .bar{{position:absolute;left:0;right:0;bottom:0;height:66px;background:rgba(244,249,253,.66);backdrop-filter:blur(30px);border-top:1px solid rgba(255,255,255,.8);display:flex;align-items:center;justify-content:center;gap:18px}}
 .bar .app svg{{width:38px;height:38px;display:block}} .tray{{position:absolute;right:40px;display:flex;align-items:center;gap:20px;font-size:17px;font-weight:500;line-height:1.25;text-align:right}}
 .tray span{{width:48px;height:48px;border-radius:9px;background:rgba(255,255,255,.85);display:grid;place-items:center}} .tray svg{{width:30px;height:30px}}
-{".win,.bar{display:none} .ghost{left:830px;top:85px}" if gift else ""}
+{".win,.bar{display:none} .ghost{left:830px;top:85px}" if gift else ""}{story}
 </style>
-<svg class="back" viewBox="0 0 1920 1080"><defs><filter id="soft"><feGaussianBlur stdDeviation="10"/></filter></defs>
+<svg class="back" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice"><defs><filter id="soft"><feGaussianBlur stdDeviation="10"/></filter></defs>
 <g filter="url(#soft)">{wave(720, 60, 330, .4, "#fff", .28)}{wave(830, 55, 270, 2.2, "#8fb4dc", .35)}{wave(910, 40, 240, 4.1, "#fff", .5)}</g></svg>
 <svg class="ghost" viewBox="0 0 100 100"><defs>
 <linearGradient id="g" gradientUnits="userSpaceOnUse" x1="30" y1="5" x2="62" y2="96"><stop stop-color="#fff"/><stop offset=".55" stop-color="#f3f8fd"/><stop offset="1" stop-color="#bdd4ec"/></linearGradient>
@@ -73,15 +82,15 @@ iframe{{border:0;width:340px;height:700px;transform:scale(1.35);transform-origin
 <path d="M36 96C39 84 38 76 36 68C42 76 43 86 42 96ZM63 96C65 84 65 77 64 69C69 77 70 86 69 96Z" fill="#8fb1d6" opacity=".55"/>
 <ellipse cx="40" cy="17" rx="13" ry="8" fill="#fff"/></g></g>
 <g fill="#263347"><ellipse cx="37" cy="47" rx="3.700" ry="6"/><ellipse cx="54" cy="47" rx="3.700" ry="6"/></g>{key}</svg>
-<div class="copy"><div class="name">AppRoute</div>{copy}</div>
+<div class="copy"><div class="name">AppRoute</div>{copy}</div>{offer}
 <div class="win"><iframe src="ui.html"></iframe></div>
 <div class="bar">{"".join(f'<div class="app">{s}</div>' for _, s in icons)}<div class="tray"><span>{small}</span><div>12:00</div></div></div>
 <script>onload=()=>{{const b=document.querySelector("iframe").contentDocument.body;document.querySelector(".win").style.height=b.getBoundingClientRect().height*1.35+"px"}}</script>""".replace("HEIGHTpx", "760px"))
 
-out = here / ("gift.png" if gift else "approute.png")
+out = here / f"{mode}.png"
 shot = tmp / "shot.png"
 chrome = subprocess.Popen(["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "--headless=new", "--disable-gpu", f"--user-data-dir={tmp}/profile",
-    "--allow-file-access-from-files", "--hide-scrollbars", "--force-device-scale-factor=2", "--window-size=1920,1080", "--virtual-time-budget=4000",
+    "--allow-file-access-from-files", "--hide-scrollbars", "--force-device-scale-factor=2", f"--window-size={width},{height}", "--virtual-time-budget=4000",
     f"--screenshot={shot}", f"file://{tmp}/all.html"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 for _ in range(80):
     if shot.exists() and shot.stat().st_size: break

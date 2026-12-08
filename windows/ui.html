@@ -105,8 +105,6 @@ function home() {
     state.enabled ? button("Выключить", () => state.apps.length ? go("confirm") : send("disable"), "cloud", {disabled: state.busy})
                   : button("Включить защиту", () => send("enable"), "cloud", {disabled: state.busy || state.loading}),
     state.message && el("p", {className: "error", role: "alert", textContent: state.message}),
-    state.access && el("div", {className: "card"}, el("div", {className: "row"}, el("span", {className: "grow", textContent: state.access}),
-      button("Ввести ключ", () => go("key"), "link"))),
     state.update && el("div", {className: "card"}, el("div", {className: "row"},
       el("b", {className: "grow", textContent: "Вышла версия " + state.update.version}),
       button(state.updating ? "Скачиваю…" : "Обновить", () => send("update"), "link", {disabled: state.updating})),
@@ -196,18 +194,6 @@ function setupPage() {
     button("Отмена", () => send("quit"), "", {disabled: state.busy})]];
 }
 
-let draft = "";
-function keyPage() {
-  const first = !state.apps.length;
-  const enter = () => { send("key", draft); };
-  return [first ? "asleep" : "awake", [first ? ghostNode("asleep") : back("Ключ доступа"), first && el("h1", {textContent: "Введи ключ доступа"}),
-    el("p", {textContent: first ? "Его выдаёт автор AppRoute." : state.access}),
-    el("input", {type: "text", id: "key", value: draft, placeholder: "AR-…", ariaLabel: "Ключ доступа", spellcheck: false, autocomplete: "off",
-      oninput: e => draft = e.target.value, onkeydown: e => e.key === "Enter" && enter()}),
-    state.message && el("p", {className: "error", role: "alert", textContent: state.message}),
-    button("Продолжить", enter, "cloud"), first && button("Выйти", () => send("quit"))]];
-}
-
 const helpTexts = [
   ["Что делает защита", "Программы из списка выходят в сеть только через VPN. Если VPN пропал, сеть для них закрывается, даже когда AppRoute не запущен."],
   ["Проверь перед использованием", "Добавь браузер, отключи VPN и открой любой сайт. Он не должен загрузиться. Включи VPN, и сайт откроется."],
@@ -216,8 +202,6 @@ const helpTexts = [
   ["Если выйти из AppRoute", "Блокировка останется. Если программы не выходят в сеть и при включённом VPN, снова открой AppRoute."],
   ["Если выключить защиту", "Программы из списка закроются, чтобы не выйти в сеть с обычным IP. Сначала сохрани в них свою работу."],
   ["Как удалить AppRoute", "Открой настройки Windows, раздел «Приложения», и удали AppRoute там. Блокировка снимется, программы из списка закроются."],
-  ["Если ключ доступа закончился", "Уже настроенная защита продолжит работать. Чтобы добавить программу или включить защиту кнопкой, понадобится новый ключ."],
-  ["Что видит автор", "Чтобы автор видел, сколько раз использовали ключ, AppRoute один раз скачивает с GitHub файл с номером ключа. Имя и твой список программ не отправляются."],
   ["После обновления программы", "Новый файл программы может около секунды работать без блокировки."],
   ["Какие VPN не подойдут", "L2TP и PPTP не распознаются: с ними программы из списка останутся без сети."],
 ];
@@ -226,12 +210,10 @@ const help = () => ["awake", [back("Как это работает"), el("div", 
 
 function render() {
   if (state.setup) view = "setup";
-  else if (state.access && !state.apps.length) view = "key";          // nothing works without a key
-  else if (view === "key" && !state.access) { view = "home"; draft = ""; }
   const focus = document.activeElement, at = focus?.type === "text" ? focus.selectionStart : null;
   const [mood, nodes] = view === "apps" ? picker("Добавить программу", "Открытые сейчас программы", "add")
     : view === "vpns" ? picker("Твой VPN", "AppRoute откроет эту программу, если VPN пропадёт", "vpn")
-    : view === "countries" ? countriesPage() : view === "settings" ? settings() : view === "setup" ? setupPage() : view === "help" ? help() : view === "key" ? keyPage() : view === "confirm" ? confirmOff() : home();
+    : view === "countries" ? countriesPage() : view === "settings" ? settings() : view === "setup" ? setupPage() : view === "help" ? help() : view === "confirm" ? confirmOff() : home();
   document.body.className = mood;
   const list = document.querySelector(".list"), scroll = list ? list.scrollTop : 0;
   app.replaceChildren(...nodes.filter(Boolean));

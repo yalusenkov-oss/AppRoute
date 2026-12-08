@@ -95,14 +95,6 @@ struct HomePage: View {
             Text(model.message).font(.callout).foregroundStyle(Color.alarm)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
         }
-        if let problem = model.accessProblem {
-            Card {
-                Text(problem).fontWeight(.medium)
-                Text("Скопируй ключ, который тебе выдали, и нажми кнопку.").font(.callout).foregroundStyle(Color.ink.opacity(0.85))
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("Вставить ключ", action: model.pasteKey).buttonStyle(.borderless)
-            }
-        }
         if model.serviceOutdated {
             Card {
                 Text("Обнови службу защиты").fontWeight(.medium)

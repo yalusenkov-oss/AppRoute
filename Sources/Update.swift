@@ -22,7 +22,7 @@ struct Update: Equatable {
         try check(response)
         // The signature is on the first line, then the signed JSON.
         guard let end = data.firstIndex(of: 10), let signature = Data(base64Encoded: data[..<end]),
-              Access.signed(Data(data[(end + 1)...]), signature, by: key)
+              Signature.valid(Data(data[(end + 1)...]), signature, by: key)
         else { throw Failure(errorDescription: "неверная подпись") }
         let list = try JSONDecoder().decode(List.self, from: Data(data[(end + 1)...]))
         guard newer(list.version, than: current) else { return nil }

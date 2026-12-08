@@ -4,7 +4,6 @@ package main
 
 import (
 	"encoding/json"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,16 +25,12 @@ type App struct {
 }
 
 type Settings struct {
-	Apps      []App            `json:"apps"`
-	Enabled   bool             `json:"enabled"`
-	WebViews  bool             `json:"webViews"`
-	VPNApp    *App             `json:"vpnApp"`
-	Key       string           `json:"key"`
-	Revoked   []string         `json:"revoked"`
-	Activated map[string]int64 `json:"activated"` // the day each key was first used here, by id
-	Counted   []string         `json:"counted"`   // keys already counted, by id
-	Countries []string         `json:"countries"` // where the VPN may come out, empty for anywhere
-	Rule      string           `json:"rule"`      // name of the current firewall rules
+	Apps      []App    `json:"apps"`
+	Enabled   bool     `json:"enabled"`
+	WebViews  bool     `json:"webViews"`
+	VPNApp    *App     `json:"vpnApp"`
+	Countries []string `json:"countries"` // where the VPN may come out, empty for anywhere
+	Rule      string   `json:"rule"`      // name of the current firewall rules
 }
 
 // State is what the window shows.
@@ -51,7 +46,6 @@ type State struct {
 	Country    string  `json:"country"`
 	CountryOK  bool    `json:"countryOK"`
 	IPCheck    string  `json:"ipCheck"` // asked for by the user: "busy", "failed" or ""
-	Access     string  `json:"access"`  // what is wrong with the access key
 	Version    string  `json:"version"`
 	Update     *Update `json:"update"`
 	UpdateText string  `json:"updateText"`
@@ -342,7 +336,7 @@ func sameState(a, b State) bool {
 func (e *Engine) state() State {
 	return State{Settings: e.s, VPN: e.net.vpnName, Working: e.working && !e.failed, Busy: e.busy, Message: e.message, Autostart: e.autostart,
 		IP: e.ip, Country: e.country, CountryOK: e.countryOK(), IPCheck: e.ipCheck,
-		Access: keyProblem(e.s.Key, e.s.Revoked, e.s.Activated, time.Now()), Version: version, Update: e.update, UpdateText: e.updateText, Updating: e.updating}
+		Version: version, Update: e.update, UpdateText: e.updateText, Updating: e.updating}
 }
 
 func (e *Engine) push() {
@@ -381,23 +375,7 @@ func (e *Engine) do(cmd, arg string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.message = ""
-	// Without a key nothing new can be protected, but existing protection never switches off by itself.
-	if problem := keyProblem(e.s.Key, e.s.Revoked, e.s.Activated, time.Now()); problem != "" && (cmd == "enable" || cmd == "add") {
-		e.message = problem
-		e.push()
-		return
-	}
 	switch cmd {
-	case "key":
-		if e.message = keyProblem(arg, e.s.Revoked, e.s.Activated, time.Now()); e.message == "" {
-			e.s.Key = strings.Join(strings.Fields(arg), "")
-			// A new map, because the window may still be reading the old one.
-			activated := map[string]int64{keyID(arg): today(time.Now())}
-			maps.Copy(activated, e.s.Activated) // entering a key again does not restart its term
-			e.s.Activated = activated
-			e.save()
-			go e.syncKey()
-		}
 	case "enable":
 		e.s.Enabled = true
 		e.rebuild()

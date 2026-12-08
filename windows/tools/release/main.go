@@ -1,25 +1,18 @@
 // Signs releases. Used by release.sh:
 //
 //	release key <key file>                                     creates the key if needed and prints its public half
-//	release issue <key file> <days>                            prints the id and a new access key for so many days from activation, 0 for no end
-//	release revoke <key file> <ids...>                         prints the signed list of revoked keys
 //	release sign <key file> <version> <notes> <exe> <mac zip>  prints the signed list of files
 package main
 
 import (
 	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
 )
 
 func main() {
@@ -35,25 +28,6 @@ func main() {
 		}
 		check(err)
 		fmt.Println(base64.StdEncoding.EncodeToString(private(a[2]).Public().(ed25519.PublicKey)))
-		return
-	}
-	if len(a) == 4 && a[1] == "issue" {
-		days, err := strconv.Atoi(a[3])
-		check(err)
-		data := make([]byte, 8)
-		rand.Read(data[:4])
-		if days < 0 || days >= 10000 { // more would be read as a date, see access.go
-			log.Fatal("the term must be below 10000 days")
-		}
-		binary.BigEndian.PutUint32(data[4:], uint32(days))
-		id := hex.EncodeToString(data[:4])
-		data = append(data, ed25519.Sign(private(a[2]), append([]byte("AppRoute key\n"), data...))...)
-		fmt.Println(id, "AR-"+base64.RawURLEncoding.EncodeToString(data))
-		return
-	}
-	if len(a) > 3 && a[1] == "revoke" {
-		body := "AppRoute revoked\n" + strings.Join(a[3:], "\n")
-		fmt.Printf("%s\n%s", base64.StdEncoding.EncodeToString(ed25519.Sign(private(a[2]), []byte(body))), body)
 		return
 	}
 	if len(a) != 7 || a[1] != "sign" {

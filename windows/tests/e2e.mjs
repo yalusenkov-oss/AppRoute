@@ -77,16 +77,12 @@ if (failed) {   // nothing below can work, so say why
   for (const t of await targets()) console.log(await cdp(t, "Runtime.evaluate", { expression: "document.title", returnByValue: true }).then(JSON.stringify, String));
   process.exit(1);
 }
-await step("installs and opens", async () => { await click("Установить"); await title("Введи ключ доступа"); await shot("2-key"); });
+await step("installs and opens", async () => { await click("Установить"); await title("Защита выключена"); await shot("2-home"); });
 await step("files, shortcut, autostart and app list", () => {
   assert(existsSync(EXE), "no exe"); assert(existsSync(LINK), "no shortcut");
   assert(ps("(Get-ScheduledTask AppRoute).Principal.RunLevel") === "Highest", "no task");
   assert(ps("(Get-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\AppRoute).DisplayVersion") === "1.0", "not in the list of apps");
 });
-const enterKey = key => js(`(() => { const k = document.getElementById("key"); k.value = ${JSON.stringify(key)}; k.dispatchEvent(new Event("input")); })()`).then(() => click("Продолжить"));
-await step("wrong key refused", async () => { await enterKey("AR-wrong"); await until("error text", () => js("document.querySelector('.error')?.textContent")); });
-await step("right key accepted", async () => { await enterKey(readFileSync(T + "\\access", "utf8").trim()); await title("Защита выключена"); });
-await step("key counted", async () => { await until("counted", async () => (await state("counted"))?.length === 1); });
 await step("without VPN the listed program has no network, others do", async () => {
   await js(`send("add", ${JSON.stringify(PROBE)})`); await until("listed", async () => (await state("apps"))?.length === 1);
   await click("Включить защиту"); await title("VPN отключён");

@@ -47,7 +47,7 @@ final class Model: ObservableObject {
         blocked = !countries.isEmpty   // until the country is known
         save()
         Task {   // once a day, or every 10 minutes until the check works
-            while releases != nil { await syncKey(); try? await Task.sleep(nanoseconds: await checkUpdate() ? 86_400_000_000_000 : 600_000_000_000) }
+            while releases != nil { try? await Task.sleep(nanoseconds: await checkUpdate() ? 86_400_000_000_000 : 600_000_000_000) }
         }
     }
 
@@ -100,7 +100,7 @@ final class Model: ObservableObject {
         app.forceTerminate()
         let name = app.localizedName ?? url.lastPathComponent
         Task {
-            if !enabled { raiseFlag() }   // works without a key too: a listed app never runs unprotected
+            if !enabled { raiseFlag() }   // a listed app never runs unprotected
             if enabled { for _ in 0..<40 where Core.status != .on { try? await Task.sleep(nanoseconds: 500_000_000) } }
             if Core.status == .on {
                 _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: .init())
@@ -127,7 +127,6 @@ final class Model: ObservableObject {
 
     func setEnabled(_ on: Bool) {
         guard on else { disable(); return }
-        if let problem = accessProblem { message = problem; return }
         raiseFlag()
     }
 
@@ -349,35 +348,6 @@ final class Model: ObservableObject {
         return String(decoding: data, as: UTF8.self)
     }
 
-    // MARK: Access key
-
-    /// Without a key nothing new can be protected, but existing protection never switches off by itself.
-    var accessProblem: String? { Access.problem(settings.key, revoked: settings.revoked ?? [], activated: settings.activated ?? [:], publicKey: updateKey) }
-
-    func pasteKey() {
-        let key = (NSPasteboard.general.string(forType: .string) ?? "").filter { !$0.isWhitespace }
-        if key.isEmpty { message = "Сначала скопируй ключ."; return }
-        message = Access.problem(key, revoked: settings.revoked ?? [], activated: settings.activated ?? [:], publicKey: updateKey) ?? ""
-        guard message.isEmpty else { return }
-        settings.key = key
-        // Entering a key again does not restart its term.
-        settings.activated = [Access.id(key): Access.today()].merging(settings.activated ?? [:]) { $1 }
-        save()
-        Task { await syncKey() }
-    }
-
-    /// Counts a new key once and gets the list of revoked keys.
-    private func syncKey() async {
-        guard let releases else { return }
-        if accessProblem == nil, let id = settings.key.map(Access.id), !(settings.counted ?? []).contains(id),
-           await Access.count(id, releases: releases) {
-            settings.counted = (settings.counted ?? []) + [id]
-            save()
-        }
-        let list = await Access.revoked(releases: releases, publicKey: updateKey)
-        if !list.isEmpty, list != settings.revoked { settings.revoked = list; save() }
-    }
-
     // MARK: Updates
 
     /// Both come from build.sh. Without an address the app never looks for updates.
@@ -453,7 +423,7 @@ final class Model: ObservableObject {
     func uninstall() {
         let running = NSWorkspace.shared.runningApplications.filter(isListed)
         let names = running.compactMap(\.localizedName).joined(separator: ", ")
-        guard ask("Удалить AppRoute?", "Защита, список приложений и ключ доступа удалятся с этого Mac."
+        guard ask("Удалить AppRoute?", "Защита и список приложений удалятся с этого Mac."
             + (names.isEmpty ? "" : " Без защиты приложения вышли бы с обычным IP, поэтому они закроются: \(names)."), "Удалить") else { return }
         busy = true
         Task {
@@ -473,7 +443,6 @@ final class Model: ObservableObject {
     // MARK: Apps
 
     func add(_ url: URL) {
-        if let problem = accessProblem { message = problem; return }
         let path = url.resolvingSymlinksInPath().path
         guard !settings.apps.contains(where: { $0.path == path }) else { return }
         let name = url.deletingPathExtension().lastPathComponent
